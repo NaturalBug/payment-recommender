@@ -74,6 +74,7 @@ model PaymentMethod {
   promotions         PromotionPaymentMethod[]
   rewardRules        RewardRule[]
   cardNetworks       CardNetwork[]
+  cardDraftNetworks  CardDraftNetwork[]
   issuerRestrictions MerchantIssuerRestriction[]
 }
 
@@ -131,7 +132,8 @@ model ImportRun {
   errorMessage String?
   draftCount   Int       @default(0)
 
-  drafts PromotionDraft[]
+  drafts     PromotionDraft[]
+  cardDrafts CardDraft[]
 }
 
 model PromotionDraft {
@@ -359,6 +361,37 @@ model Card {
   promotionScopes    PromotionCard[]
 
   @@unique([issuerId, name])
+}
+
+model CardDraft {
+  id Int @id @default(autoincrement())
+
+  importRun   ImportRun @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  importRunId Int
+
+  source            String
+  sourceFingerprint String   @unique
+  sourceUrl         String
+  issuerName        String
+  cardName          String
+  suggestedNetworks String
+  kind              String   @default("credit")
+  status            String   @default("pending_review")
+  publishedCardId   Int?
+  fetchedAt         DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  networks CardDraftNetwork[]
+}
+
+model CardDraftNetwork {
+  draft     CardDraft     @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  draftId   Int
+  network   PaymentMethod @relation(fields: [networkId], references: [id], onDelete: Cascade)
+  networkId Int
+
+  @@id([draftId, networkId])
 }
 
 model CardNetwork {
