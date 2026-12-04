@@ -12,7 +12,8 @@
     "db:backfill-payment-method-names": "ts-node prisma/backfillPaymentMethodNormalizedNames.ts",
     "db:migrate-card-networks": "ts-node prisma/migrateCardNetworks.ts",
     "db:seed": "ts-node prisma/seed.ts",
-    "import:promotions": "ts-node src/scripts/importPromotions.ts"
+    "import:promotions": "ts-node src/scripts/importPromotions.ts",
+    "import:cards": "ts-node src/scripts/importCards.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.6.0",
