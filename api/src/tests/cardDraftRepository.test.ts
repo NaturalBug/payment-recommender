@@ -73,6 +73,18 @@ describe('card draft import and review', () => {
     ]);
   });
 
+  test('maps networks on re-import when the catalog gained them after the draft was created', async () => {
+    await runCardImport(adapterOf([candidate({ networkLabels: ['UNIONPAY'] })]));
+    expect((await listCardDrafts('pending_review'))[0].networkIds).toEqual([]);
+
+    const unionPay = await prisma.paymentMethod.create({
+      data: { name: 'UnionPay', normalizedName: 'unionpay', type: 'credit_card' }
+    });
+    await runCardImport(adapterOf([candidate({ networkLabels: ['UNIONPAY'] })]));
+
+    expect((await listCardDrafts('pending_review'))[0].networkIds).toEqual([unionPay.id]);
+  });
+
   test('is idempotent, refreshes pending drafts, and remembers rejections', async () => {
     await runCardImport(adapterOf([candidate()]));
     await runCardImport(adapterOf([candidate({ cardName: '台新Richart卡 (新名)' })]));

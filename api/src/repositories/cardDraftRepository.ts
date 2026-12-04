@@ -154,7 +154,7 @@ export async function upsertPendingCardDraft(input: PendingCardDraftInput): Prom
   const suggestedNetworks = JSON.stringify(input.networkLabels);
   const existing = await prisma.cardDraft.findUnique({
     where: { sourceFingerprint: input.sourceFingerprint },
-    select: { id: true, status: true, suggestedNetworks: true, cardName: true, issuerName: true }
+    select: { id: true, status: true, suggestedNetworks: true, cardName: true, issuerName: true, _count: { select: { networks: true } } }
   });
 
   if (existing) {
@@ -162,7 +162,10 @@ export async function upsertPendingCardDraft(input: PendingCardDraftInput): Prom
       return 'unchanged';
     }
 
-    const networksChanged = existing.suggestedNetworks !== suggestedNetworks;
+    // Also remap drafts that were created before the catalog had matching networks.
+    const networksChanged =
+      existing.suggestedNetworks !== suggestedNetworks ||
+      (existing._count.networks === 0 && input.networkIds.length > 0);
     await prisma.$transaction(async (transaction) => {
       await transaction.cardDraft.update({
         where: { id: existing.id },

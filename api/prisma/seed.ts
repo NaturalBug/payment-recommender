@@ -12,6 +12,10 @@ export const merchants = [
 export const paymentMethods = [
   { name: 'VISA', type: 'credit_card' },
   { name: 'AMEX Gold', type: 'credit_card' },
+  { name: 'Mastercard', type: 'credit_card' },
+  { name: 'JCB', type: 'credit_card' },
+  { name: 'UnionPay', type: 'credit_card' },
+  { name: 'AMEX', type: 'credit_card' },
   { name: 'LINE Pay', type: 'mobile_payment' },
   { name: 'JKO Pay', type: 'mobile_payment' },
   { name: 'Cash', type: 'debit_card' }
