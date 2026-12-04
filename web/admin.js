@@ -27,6 +27,8 @@ const fixedDiscountAmountInput = document.getElementById('fixed-discount-amount'
 const promotionDraftStatusFilter = document.getElementById('promotion-draft-status');
 const importRunsContainer = document.getElementById('import-runs');
 const promotionDraftsContainer = document.getElementById('promotion-drafts');
+const cardDraftStatusFilter = document.getElementById('card-draft-status');
+const cardDraftsContainer = document.getElementById('card-drafts');
 const adminApiKeyInput = document.getElementById('admin-api-key');
 const connectAdminButton = document.getElementById('connect-admin');
 const catalogControls = document.getElementById('catalog-controls');
@@ -52,6 +54,7 @@ let physicalOutlets = [];
 let merchantBranches = [];
 let importRuns = [];
 let promotionDrafts = [];
+let cardDrafts = [];
 let issuers = [];
 let cards = [];
 let acceptanceRequestGeneration = 0;
@@ -189,6 +192,12 @@ async function fetchImportRuns() {
 async function fetchPromotionDrafts(status = promotionDraftStatusFilter.value) {
   const query = status ? `?status=${encodeURIComponent(status)}` : '';
   const json = await requestJson(`/api/admin/promotion-drafts${query}`);
+  return json.data || [];
+}
+
+async function fetchCardDrafts(status = cardDraftStatusFilter.value) {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const json = await requestJson(`/api/admin/card-drafts${query}`);
   return json.data || [];
 }
 
@@ -835,6 +844,83 @@ async function renderAcceptedPaymentMethods() {
   await renderCardRules(acceptedWithTypes, merchantId, isCurrent);
 }
 
+function renderCardDrafts() {
+  const creditNetworks = paymentMethods.filter((method) => method.type === 'credit_card');
+  if (!cardDrafts.length) {
+    cardDraftsContainer.innerHTML = '<p class="muted">No card drafts for this status.</p>';
+    return;
+  }
+
+  cardDraftsContainer.innerHTML = `<table><thead><tr><th>Issuer</th><th>Card</th><th>Networks</th><th>Source</th><th></th></tr></thead><tbody>${cardDrafts.map((draft) => {
+    const editable = draft.status === 'pending_review';
+    const unmatched = draft.suggestedNetworks.length && !draft.networkIds.length
+      ? `<p class="muted">Unmapped labels: ${escapeHtml(draft.suggestedNetworks.join(', '))}</p>`
+      : '';
+    return `
+      <tr data-card-draft-id="${draft.id}">
+        <td><input name="issuerName" value="${escapeHtml(draft.issuerName)}" ${editable ? '' : 'disabled'} /></td>
+        <td><input name="cardName" value="${escapeHtml(draft.cardName)}" ${editable ? '' : 'disabled'} /></td>
+        <td>
+          <select name="networkIds" multiple size="${Math.min(Math.max(creditNetworks.length, 2), 5)}" ${editable ? '' : 'disabled'}>
+            ${creditNetworks.map((method) => `<option value="${method.id}" ${draft.networkIds.includes(method.id) ? 'selected' : ''}>${escapeHtml(method.name)}</option>`).join('')}
+          </select>
+          ${unmatched}
+        </td>
+        <td><a href="${escapeHtml(draft.sourceUrl)}" target="_blank" rel="noopener noreferrer">Official page</a></td>
+        <td class="table-actions">
+          ${editable ? `
+            <button type="button" data-card-draft-action="publish">Publish</button>
+            <button type="button" class="danger-button" data-card-draft-action="reject">Reject</button>` : ''}
+          ${draft.status === 'rejected' ? '<button type="button" data-card-draft-action="reopen">Reopen</button>' : ''}
+        </td>
+      </tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function collectCardDraftPayload(row) {
+  return {
+    issuerName: row.querySelector('[name="issuerName"]').value,
+    cardName: row.querySelector('[name="cardName"]').value,
+    networkIds: [...row.querySelector('[name="networkIds"]').selectedOptions].map((option) => Number(option.value))
+  };
+}
+
+cardDraftStatusFilter.addEventListener('change', async () => {
+  try {
+    cardDrafts = await fetchCardDrafts();
+    renderCardDrafts();
+  } catch (error) {
+    setCatalogStatus(error.message, true);
+  }
+});
+
+cardDraftsContainer.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-card-draft-action]');
+  const row = button?.closest('tr[data-card-draft-id]');
+  if (!row) {
+    return;
+  }
+
+  const id = encodeURIComponent(row.dataset.cardDraftId);
+  const action = button.dataset.cardDraftAction;
+  button.disabled = true;
+
+  try {
+    if (action === 'publish') {
+      await requestJson(`/api/admin/card-drafts/${id}`, { method: 'PATCH', body: JSON.stringify(collectCardDraftPayload(row)) });
+    }
+    await requestJson(`/api/admin/card-drafts/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+    if (action === 'reopen') {
+      cardDraftStatusFilter.value = 'pending_review';
+    }
+    await refreshCatalog();
+    setCatalogStatus(`Card draft #${row.dataset.cardDraftId}: ${action} succeeded.`);
+  } catch (error) {
+    button.disabled = false;
+    setCatalogStatus(error.message, true);
+  }
+});
+
 function renderIssuersAndCards() {
   const creditNetworks = paymentMethods.filter((method) => method.type === 'credit_card');
   const issuerName = (id) => issuers.find((issuer) => issuer.id === id)?.name || id;
@@ -969,7 +1055,7 @@ function setCatalogStatus(message, isError = false) {
 }
 
 async function refreshCatalog() {
-  const [merchantData, paymentMethodData, paymentMethodTypeData, promotionData, rewardRuleData, importRunData, promotionDraftData, outletData, issuerData, cardData] = await Promise.all([
+  const [merchantData, paymentMethodData, paymentMethodTypeData, promotionData, rewardRuleData, importRunData, promotionDraftData, outletData, issuerData, cardData, cardDraftData] = await Promise.all([
     fetchMerchants(),
     fetchPaymentMethods(),
     fetchPaymentMethodTypes(),
@@ -979,7 +1065,8 @@ async function refreshCatalog() {
     fetchPromotionDrafts(),
     fetchOutlets(),
     fetchIssuers(),
-    fetchCards()
+    fetchCards(),
+    fetchCardDrafts()
   ]);
   merchants = merchantData;
   paymentMethods = paymentMethodData;
@@ -991,6 +1078,7 @@ async function refreshCatalog() {
   merchantBranches = (await Promise.all(merchants.map((merchant) => fetchMerchantBranches(merchant.id)))).flat();
   importRuns = importRunData;
   promotionDrafts = promotionDraftData;
+  cardDrafts = cardDraftData;
   renderMerchantOptions();
   renderPaymentMethodOptions();
   renderMerchants();
@@ -1004,6 +1092,7 @@ async function refreshCatalog() {
   renderImportRuns();
   await renderAcceptedPaymentMethods();
   renderPromotionDrafts();
+  renderCardDrafts();
   setCatalogStatus(`Loaded ${merchants.length} merchants, ${paymentMethods.length} payment methods, ${rewardRuleData.length} reward rules, ${importRuns.length} import runs, and ${promotionDrafts.length} imported promotion drafts.`);
 }
 
