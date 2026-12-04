@@ -515,3 +515,57 @@ th, td {
 .card-rules-form[hidden] {
   display: none;
 }
+
+.card-draft-list {
+  display: grid;
+  gap: 12px;
+}
+
+.card-draft {
+  border: 1px solid #e6edf4;
+  border-radius: 12px;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+
+.card-draft-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.card-draft-fields label {
+  display: grid;
+  gap: 6px;
+}
+
+.card-draft-networks {
+  border: 1px solid #dfe6ee;
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.card-draft-network {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.card-draft-network input {
+  padding: 0;
+  width: auto;
+}
+
+.card-draft-note {
+  margin: 0;
+}
+
+.card-draft-actions {
+  display: flex;
+  gap: 8px;
+}

@@ -851,37 +851,39 @@ function renderCardDrafts() {
     return;
   }
 
-  cardDraftsContainer.innerHTML = `<table><thead><tr><th>Issuer</th><th>Card</th><th>Networks</th><th>Source</th><th></th></tr></thead><tbody>${cardDrafts.map((draft) => {
+  cardDraftsContainer.innerHTML = cardDrafts.map((draft) => {
     const editable = draft.status === 'pending_review';
-    const unmatched = draft.suggestedNetworks.length && !draft.networkIds.length
-      ? `<p class="muted">Unmapped labels: ${escapeHtml(draft.suggestedNetworks.join(', '))}</p>`
+    const detected = draft.suggestedNetworks.length ? draft.suggestedNetworks.join(', ') : 'none';
+    const unmapped = draft.suggestedNetworks.length && !draft.networkIds.length
+      ? ' (not matched to any payment method in the catalog; tick the right network manually or add it under Payment methods first)'
       : '';
     return `
-      <tr data-card-draft-id="${draft.id}">
-        <td><input name="issuerName" value="${escapeHtml(draft.issuerName)}" ${editable ? '' : 'disabled'} /></td>
-        <td><input name="cardName" value="${escapeHtml(draft.cardName)}" ${editable ? '' : 'disabled'} /></td>
-        <td>
-          <select name="networkIds" multiple size="${Math.min(Math.max(creditNetworks.length, 2), 5)}" ${editable ? '' : 'disabled'}>
-            ${creditNetworks.map((method) => `<option value="${method.id}" ${draft.networkIds.includes(method.id) ? 'selected' : ''}>${escapeHtml(method.name)}</option>`).join('')}
-          </select>
-          ${unmatched}
-        </td>
-        <td><a href="${escapeHtml(draft.sourceUrl)}" target="_blank" rel="noopener noreferrer">Official page</a></td>
-        <td class="table-actions">
+      <article class="card-draft" data-card-draft-id="${draft.id}">
+        <div class="card-draft-fields">
+          <label>Issuer<input name="issuerName" value="${escapeHtml(draft.issuerName)}" ${editable ? '' : 'disabled'} /></label>
+          <label>Card name<input name="cardName" value="${escapeHtml(draft.cardName)}" ${editable ? '' : 'disabled'} /></label>
+        </div>
+        <fieldset class="card-draft-networks" ${editable ? '' : 'disabled'}>
+          <legend>Payment networks this card supports (tick at least one)</legend>
+          ${creditNetworks.length ? creditNetworks.map((method) => `
+            <label class="card-draft-network"><input type="checkbox" name="networkIds" value="${method.id}" ${draft.networkIds.includes(method.id) ? 'checked' : ''} /> ${escapeHtml(method.name)}</label>`).join('') : '<span class="muted">No credit_card payment methods in the catalog yet.</span>'}
+        </fieldset>
+        <p class="muted card-draft-note">Detected on the bank page: ${escapeHtml(detected)}${escapeHtml(unmapped)}. <a href="${escapeHtml(draft.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open official page</a></p>
+        <div class="card-draft-actions">
           ${editable ? `
             <button type="button" data-card-draft-action="publish">Publish</button>
             <button type="button" class="danger-button" data-card-draft-action="reject">Reject</button>` : ''}
           ${draft.status === 'rejected' ? '<button type="button" data-card-draft-action="reopen">Reopen</button>' : ''}
-        </td>
-      </tr>`;
-  }).join('')}</tbody></table>`;
+        </div>
+      </article>`;
+  }).join('');
 }
 
 function collectCardDraftPayload(row) {
   return {
     issuerName: row.querySelector('[name="issuerName"]').value,
     cardName: row.querySelector('[name="cardName"]').value,
-    networkIds: [...row.querySelector('[name="networkIds"]').selectedOptions].map((option) => Number(option.value))
+    networkIds: [...row.querySelectorAll('input[name="networkIds"]:checked')].map((input) => Number(input.value))
   };
 }
 
@@ -896,7 +898,7 @@ cardDraftStatusFilter.addEventListener('change', async () => {
 
 cardDraftsContainer.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-card-draft-action]');
-  const row = button?.closest('tr[data-card-draft-id]');
+  const row = button?.closest('[data-card-draft-id]');
   if (!row) {
     return;
   }
