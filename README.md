@@ -110,6 +110,27 @@ Each successful run creates an `ImportRun` record plus reviewable
 not publish automatically. An approved draft creates a canonical `Promotion`
 record, which can affect public recommendations.
 
+### Bank card import
+
+Card catalogs are imported from banks' official, script-free card pages:
+
+```bash
+cd api
+npm run import:cards -- --bank taishin
+npm run import:cards -- --bank esun
+npm run import:cards -- --bank fubon
+```
+
+Each run creates an `ImportRun` plus reviewable `CardDraft` entries in the
+Admin Review tab. Network labels (Visa, Mastercard, JCB, UnionPay, AMEX) found
+on the page are only suggestions mapped to existing credit-card payment
+methods; review and confirm them before publishing. Publishing creates the
+issuer when needed and the card with its networks. Re-runs refresh pending
+drafts, skip cards already in the catalog, and never resurface rejected drafts.
+A bank whose pages cannot be read (scripts or access blocks) fails the run
+explicitly; the importer does not bypass access controls. First Bank and Far
+Eastern International Bank are not supported yet for that reason.
+
 Reward rules support both percentage cashback and fixed cash discounts. Admins
 can manage shopping Outlets/Malls (physical venues) separately from Merchant
 branches. A promotion may originate from one or more Merchants or one or more
