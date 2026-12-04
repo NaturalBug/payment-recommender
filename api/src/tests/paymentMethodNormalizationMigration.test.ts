@@ -42,6 +42,21 @@ describe('backfillPaymentMethodNormalizedNames', () => {
     await expect(backfillPaymentMethodNormalizedNames(prisma)).resolves.toBeUndefined();
   });
 
+  test('keeps non-ASCII names distinct instead of normalizing them to an empty key', async () => {
+    await prisma.$executeRaw`INSERT INTO "PaymentMethod" ("name", "type") VALUES ('一卡通儲值卡', 'transit_card')`;
+    await prisma.$executeRaw`INSERT INTO "PaymentMethod" ("name", "type") VALUES ('悠遊卡', 'transit_card')`;
+
+    await backfillPaymentMethodNormalizedNames(prisma);
+
+    const methods = await prisma.$queryRaw<Array<{ name: string; normalizedName: string }>>`
+      SELECT "name", "normalizedName" FROM "PaymentMethod" WHERE "id" > 2 ORDER BY "id"
+    `;
+    expect(methods).toEqual([
+      { name: '一卡通儲值卡', normalizedName: '一卡通儲值卡' },
+      { name: '悠遊卡', normalizedName: '悠遊卡' }
+    ]);
+  });
+
   test('rejects normalized-name collisions instead of overwriting existing rows', async () => {
     await prisma.$executeRaw`INSERT INTO "PaymentMethod" ("name", "type") VALUES ('amexgold', 'credit_card')`;
 
