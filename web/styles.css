@@ -578,8 +578,8 @@ th, td {
 
 .card-network-edit {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .table-actions .secondary-button {
