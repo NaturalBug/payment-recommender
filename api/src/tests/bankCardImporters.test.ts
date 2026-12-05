@@ -50,21 +50,13 @@ describe('bank card adapters', () => {
     expect(candidates[2].networkLabels).toEqual(['JCB']);
   });
 
-  test('ignores networks only named in parenthetical notes', () => {
+  test('ignores networks named only in exclusion notes or generic terms', () => {
     expect(extractNetworkLabels('Visa卡 JCB卡 (註：PayPal及美國運通信用卡目前尚未介接)')).toEqual(['JCB', 'VISA']);
+    expect(extractNetworkLabels('同一品牌不論何種卡種(Visa、MasterCard或JCB)、何種等級，限一張。')).toEqual([]);
   });
 
-  test('uses the curated network map instead of detected labels', async () => {
-    const adapter = createBankCardAdapter(config, pageMap({
-      'https://www.example-bank.test/cards/': '<a href="/cards/alpha/">Alpha</a><a href="/cards/beta/">Beta</a>',
-      'https://www.example-bank.test/cards/alpha/': '<h1>Alpha 卡</h1><p>Visa</p>',
-      'https://www.example-bank.test/cards/beta/': '<h1>Beta 卡</h1><p>Visa</p>'
-    }), { 'example:https://www.example-bank.test/cards/alpha/': ['MASTERCARD', 'JCB'] });
-
-    const candidates = await adapter.import();
-
-    expect(candidates[0].networkLabels).toEqual(['JCB', 'MASTERCARD']);
-    expect(candidates[1].networkLabels).toEqual(['VISA']);
+  test('detects networks written in Chinese or inside parentheses', () => {
+    expect(extractNetworkLabels('玉山萬事達卡，持卡人(含玉山Unicard Mastercard)享優惠')).toEqual(['MASTERCARD']);
   });
 
   test('fails explicitly when the list page has no card links', async () => {

@@ -1,18 +1,19 @@
 import { fetchOfficialPage, normalizeHtmlText } from '../shared';
-import { cardNetworkOverrides } from './networkOverrides';
 import type { BankCardAdapter, BankCardSourceConfig, FetchPage, ImportedCardCandidate } from './types';
 
 const networkPatterns: Array<[string, RegExp]> = [
   ['VISA', /visa/i],
-  ['MASTERCARD', /master\s?card/i],
+  ['MASTERCARD', /master\s?card|萬事達/i],
   ['JCB', /jcb/i],
   ['UNIONPAY', /銀聯|unionpay/i],
   ['AMEX', /american express|美國運通/i]
 ];
 
 export function extractNetworkLabels(text: string): string[] {
-  // Parenthetical notes often name networks that are explicitly unsupported.
-  const mainText = text.replace(/[(（][^)）]*[)）]/g, ' ');
+  // Drop notes that name networks only to exclude them or in generic application terms.
+  const mainText = text
+    .replace(/[(（][^)）]*(?:註|尚未|不支援|不適用|未介接)[^)）]*[)）]/g, ' ')
+    .replace(/不論[^，。；]*/g, ' ');
   return networkPatterns
     .filter(([, pattern]) => pattern.test(mainText))
     .map(([label]) => label)
@@ -63,8 +64,7 @@ export function extractCardName(html: string, suffixes?: RegExp): string {
 
 export function createBankCardAdapter(
   config: BankCardSourceConfig,
-  fetchPage: FetchPage = fetchOfficialPage,
-  networkOverrides: Record<string, string[]> = cardNetworkOverrides
+  fetchPage: FetchPage = fetchOfficialPage
 ): BankCardAdapter {
   const listUrl = new URL(config.listUrl);
   if (listUrl.protocol !== 'https:' || !config.allowedHostnames.includes(listUrl.hostname)) {
@@ -93,16 +93,12 @@ export function createBankCardAdapter(
           continue;
         }
 
-        const sourceFingerprint = `${config.bank}:${link}`;
-        const overrides = networkOverrides[sourceFingerprint];
         candidates.push({
-          sourceFingerprint,
+          sourceFingerprint: `${config.bank}:${link}`,
           sourceUrl: link,
           issuerName: config.issuerName,
           cardName,
-          networkLabels: overrides
-            ? [...overrides].sort()
-            : extractNetworkLabels(normalizeHtmlText(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ' '))),
+          networkLabels: extractNetworkLabels(normalizeHtmlText(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ' '))),
           fetchedAt: new Date()
         });
       }
