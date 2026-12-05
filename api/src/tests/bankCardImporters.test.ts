@@ -1,5 +1,5 @@
 import { getBankCardAdapter, supportedBanks } from '../importers/bankCards';
-import { createBankCardAdapter } from '../importers/bankCards/shared';
+import { createBankCardAdapter, extractNetworkLabels } from '../importers/bankCards/shared';
 
 function pageMap(pages: Record<string, string>) {
   return async (url: string) => {
@@ -44,6 +44,10 @@ describe('bank card adapters', () => {
       networkLabels: ['JCB', 'VISA']
     });
     expect(candidates[1].networkLabels).toEqual(['MASTERCARD', 'UNIONPAY']);
+  });
+
+  test('ignores networks only named in parenthetical notes', () => {
+    expect(extractNetworkLabels('Visa卡 JCB卡 (註：PayPal及美國運通信用卡目前尚未介接)')).toEqual(['JCB', 'VISA']);
   });
 
   test('fails explicitly when the list page has no card links', async () => {

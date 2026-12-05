@@ -10,8 +10,10 @@ const networkPatterns: Array<[string, RegExp]> = [
 ];
 
 export function extractNetworkLabels(text: string): string[] {
+  // Parenthetical notes often name networks that are explicitly unsupported.
+  const mainText = text.replace(/[(（][^)）]*[)）]/g, ' ');
   return networkPatterns
-    .filter(([, pattern]) => pattern.test(text))
+    .filter(([, pattern]) => pattern.test(mainText))
     .map(([label]) => label)
     .sort();
 }

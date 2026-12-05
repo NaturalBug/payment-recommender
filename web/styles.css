@@ -553,6 +553,7 @@ th, td {
 .card-draft-network {
   align-items: center;
   display: inline-flex;
+  flex-direction: row;
   gap: 6px;
 }
 
@@ -568,4 +569,9 @@ th, td {
 .card-draft-actions {
   display: flex;
   gap: 8px;
+}
+
+.card-draft-actions button {
+  font-size: 1rem;
+  padding: 10px 16px;
 }
