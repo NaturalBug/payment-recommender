@@ -9,6 +9,11 @@ const networkPatterns: Array<[string, RegExp]> = [
   ['AMEX', /american express|美國運通/i]
 ];
 
+// Announcement and debit-card links (e.g. site-wide notices) name networks unrelated to the card.
+function removeNoticeLinks(html: string): string {
+  return html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, (link) => (/公告|金融卡|簽帳/.test(link) ? ' ' : link));
+}
+
 export function extractNetworkLabels(text: string): string[] {
   // Drop notes that name networks only to exclude them or in generic application terms.
   const mainText = text
@@ -98,7 +103,7 @@ export function createBankCardAdapter(
           sourceUrl: link,
           issuerName: config.issuerName,
           cardName,
-          networkLabels: extractNetworkLabels(normalizeHtmlText(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ' '))),
+          networkLabels: extractNetworkLabels(normalizeHtmlText(removeNoticeLinks(html))),
           fetchedAt: new Date()
         });
       }

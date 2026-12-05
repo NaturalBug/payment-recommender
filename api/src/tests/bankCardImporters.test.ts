@@ -32,7 +32,7 @@ describe('bank card adapters', () => {
       'https://www.example-bank.test/cards/alpha/':
         '<h1>Alpha　卡 </h1><p>國際組織：Visa、JCB</p>',
       'https://www.example-bank.test/cards/gamma/':
-        '<h1>Gamma 卡</h1><p>JCB</p><a href="/n/">【公告】Visa金融卡通知</a>',
+        '<h1>Gamma 卡</h1><p>JCB</p><a href="/n/">【公告】Visa金融卡通知</a><a href="/m/">Mastercard 網站</a>',
       'https://www.example-bank.test/cards/beta/':
         '<title>Beta 卡 - 範例銀行</title><p>Mastercard 與 銀聯</p>'
     }));
@@ -47,7 +47,7 @@ describe('bank card adapters', () => {
       networkLabels: ['JCB', 'VISA']
     });
     expect(candidates[1].networkLabels).toEqual(['MASTERCARD', 'UNIONPAY']);
-    expect(candidates[2].networkLabels).toEqual(['JCB']);
+    expect(candidates[2].networkLabels).toEqual(['JCB', 'MASTERCARD']);
   });
 
   test('ignores networks named only in exclusion notes or generic terms', () => {
