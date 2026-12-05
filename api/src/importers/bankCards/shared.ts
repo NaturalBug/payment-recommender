@@ -96,7 +96,7 @@ export function createBankCardAdapter(
           sourceUrl: link,
           issuerName: config.issuerName,
           cardName,
-          networkLabels: extractNetworkLabels(normalizeHtmlText(html)),
+          networkLabels: extractNetworkLabels(normalizeHtmlText(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ' '))),
           fetchedAt: new Date()
         });
       }

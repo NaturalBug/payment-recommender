@@ -26,17 +26,20 @@ describe('bank card adapters', () => {
         <a href="/cards/alpha/">Alpha</a>
         <a href="/cards/alpha/">Alpha again</a>
         <a href="/cards/beta/">Beta</a>
+        <a href="/cards/gamma/">Gamma</a>
         <a href="/other/">Other</a>
         <a href="https://evil.test/cards/gamma/">Offsite</a>`,
       'https://www.example-bank.test/cards/alpha/':
         '<h1>Alpha　卡 </h1><p>國際組織：Visa、JCB</p>',
+      'https://www.example-bank.test/cards/gamma/':
+        '<h1>Gamma 卡</h1><p>JCB</p><a href="/n/">【公告】Visa金融卡通知</a>',
       'https://www.example-bank.test/cards/beta/':
         '<title>Beta 卡 - 範例銀行</title><p>Mastercard 與 銀聯</p>'
     }));
 
     const candidates = await adapter.import();
 
-    expect(candidates.map((candidate) => candidate.cardName)).toEqual(['Alpha 卡', 'Beta 卡']);
+    expect(candidates.map((candidate) => candidate.cardName)).toEqual(['Alpha 卡', 'Beta 卡', 'Gamma 卡']);
     expect(candidates[0]).toMatchObject({
       issuerName: '範例銀行',
       sourceUrl: 'https://www.example-bank.test/cards/alpha/',
@@ -44,6 +47,7 @@ describe('bank card adapters', () => {
       networkLabels: ['JCB', 'VISA']
     });
     expect(candidates[1].networkLabels).toEqual(['MASTERCARD', 'UNIONPAY']);
+    expect(candidates[2].networkLabels).toEqual(['JCB']);
   });
 
   test('ignores networks only named in parenthetical notes', () => {
