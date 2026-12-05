@@ -1,4 +1,5 @@
 import { fetchOfficialPage, normalizeHtmlText } from '../shared';
+import { cardNetworkOverrides } from './networkOverrides';
 import type { BankCardAdapter, BankCardSourceConfig, FetchPage, ImportedCardCandidate } from './types';
 
 const networkPatterns: Array<[string, RegExp]> = [
@@ -62,7 +63,8 @@ export function extractCardName(html: string, suffixes?: RegExp): string {
 
 export function createBankCardAdapter(
   config: BankCardSourceConfig,
-  fetchPage: FetchPage = fetchOfficialPage
+  fetchPage: FetchPage = fetchOfficialPage,
+  networkOverrides: Record<string, string[]> = cardNetworkOverrides
 ): BankCardAdapter {
   const listUrl = new URL(config.listUrl);
   if (listUrl.protocol !== 'https:' || !config.allowedHostnames.includes(listUrl.hostname)) {
@@ -91,12 +93,16 @@ export function createBankCardAdapter(
           continue;
         }
 
+        const sourceFingerprint = `${config.bank}:${link}`;
+        const overrides = networkOverrides[sourceFingerprint];
         candidates.push({
-          sourceFingerprint: `${config.bank}:${link}`,
+          sourceFingerprint,
           sourceUrl: link,
           issuerName: config.issuerName,
           cardName,
-          networkLabels: extractNetworkLabels(normalizeHtmlText(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ' '))),
+          networkLabels: overrides
+            ? [...overrides].sort()
+            : extractNetworkLabels(normalizeHtmlText(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ' '))),
           fetchedAt: new Date()
         });
       }

@@ -131,6 +131,10 @@ A bank whose pages cannot be read (scripts or access blocks) fails the run
 explicitly; the importer does not bypass access controls. First Bank and Far
 Eastern International Bank are not supported yet for that reason.
 
+Many bank pages do not state a card's network. Add or adjust a curated entry in
+`api/src/importers/bankCards/networkOverrides.ts` (keyed by `<bank>:<card page
+url>`); it replaces the detected labels at the next import for pending drafts.
+
 Reward rules support both percentage cashback and fixed cash discounts. Admins
 can manage shopping Outlets/Malls (physical venues) separately from Merchant
 branches. A promotion may originate from one or more Merchants or one or more
