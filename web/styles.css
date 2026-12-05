@@ -575,3 +575,14 @@ th, td {
   font-size: 1rem;
   padding: 10px 16px;
 }
+
+.card-network-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.table-actions .secondary-button {
+  font-size: 0.85rem;
+  padding: 6px 10px;
+}

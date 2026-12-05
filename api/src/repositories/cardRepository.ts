@@ -193,6 +193,32 @@ export async function createCard(input: {
   });
 }
 
+export async function updateCardNetworks(id: number, inputNetworkIds: number[]): Promise<CardRecord | null> {
+  const networkIds = [...new Set(inputNetworkIds)].sort((a, b) => a - b);
+  if (networkIds.length === 0 || networkIds.length !== inputNetworkIds.length) {
+    throw new RepositoryValidationError('card networks must be a non-empty list without duplicates');
+  }
+
+  return prisma.$transaction(async (transaction) => {
+    const card = await transaction.card.findUnique({ where: { id }, select: { id: true } });
+    if (!card) {
+      return null;
+    }
+
+    const networkLock = await transaction.paymentMethod.updateMany({
+      where: { id: { in: networkIds }, type: 'credit_card' },
+      data: { type: 'credit_card' }
+    });
+    if (networkLock.count !== networkIds.length) {
+      throw new RepositoryValidationError('networks must be existing credit-card payment methods');
+    }
+
+    await transaction.cardNetwork.deleteMany({ where: { cardId: id } });
+    await transaction.cardNetwork.createMany({ data: networkIds.map((networkId) => ({ cardId: id, networkId })) });
+    return toCardRecord(await transaction.card.findUniqueOrThrow({ where: { id }, select: cardSelect }));
+  });
+}
+
 export async function deleteCard(id: number): Promise<boolean> {
   try {
     await prisma.card.delete({ where: { id } });

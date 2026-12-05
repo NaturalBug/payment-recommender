@@ -948,8 +948,14 @@ function renderIssuersAndCards() {
         <td>${escapeHtml(card.name)}</td>
         <td>${escapeHtml(card.kind)}</td>
         <td>${escapeHtml(issuerName(card.issuerId))}</td>
-        <td>${escapeHtml(card.networkIds.map(networkName).join(', '))}</td>
-        <td class="table-actions"><button type="button" class="danger-button delete-card" data-card-id="${card.id}">Delete</button></td>
+        <td>
+          <div class="card-network-edit">${creditNetworks.map((method) => `
+            <label class="card-draft-network"><input type="checkbox" name="cardNetworkIds" value="${method.id}" ${card.networkIds.includes(method.id) ? 'checked' : ''} /> ${escapeHtml(method.name)}</label>`).join('')}</div>
+        </td>
+        <td class="table-actions">
+          <button type="button" class="secondary-button save-card-networks" data-card-id="${card.id}">Save networks</button>
+          <button type="button" class="danger-button delete-card" data-card-id="${card.id}">Delete</button>
+        </td>
       </tr>`).join('')}</tbody></table>`
     : '<p class="muted">No cards yet.</p>';
 }
@@ -1467,6 +1473,27 @@ cardForm.addEventListener('submit', async (event) => {
 });
 
 cardsContainer.addEventListener('click', async (event) => {
+  const saveButton = event.target.closest('.save-card-networks');
+  if (saveButton) {
+    const networkIds = [...saveButton.closest('tr').querySelectorAll('input[name="cardNetworkIds"]:checked')]
+      .map((input) => Number(input.value));
+    if (networkIds.length === 0) {
+      setCatalogStatus('Tick at least one payment network.', true);
+      return;
+    }
+    try {
+      await requestJson(`/api/admin/cards/${encodeURIComponent(saveButton.dataset.cardId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ networkIds })
+      });
+      await refreshCatalog();
+      setCatalogStatus('Saved card networks.');
+    } catch (error) {
+      setCatalogStatus(error.message, true);
+    }
+    return;
+  }
+
   const button = event.target.closest('.delete-card');
   if (!button) {
     return;

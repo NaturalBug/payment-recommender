@@ -33,7 +33,8 @@ import {
   getMerchantCardRules,
   listCards,
   listIssuers,
-  replaceMerchantCardRules
+  replaceMerchantCardRules,
+  updateCardNetworks
 } from '../repositories/cardRepository';
 import {
   listCardDrafts,
@@ -727,6 +728,32 @@ router.post('/cards', async (req, res) => {
     return res.status(201).json({ success: true, data: await createCard({ name, kind, issuerId, networkIds }) });
   } catch (error) {
     return sendCatalogError(res, error, 'unable to create card');
+  }
+});
+
+router.patch('/cards/:id', async (req, res) => {
+  const id = parsePositiveIntId(req.params.id);
+  if (id === null) {
+    return res.status(404).json({ success: false, message: 'card not found' });
+  }
+
+  const { networkIds } = req.body ?? {};
+  if (
+    !Array.isArray(networkIds) ||
+    networkIds.length === 0 ||
+    !networkIds.every((networkId) => Number.isInteger(networkId) && networkId > 0)
+  ) {
+    return res.status(400).json({ success: false, message: 'networkIds must be a non-empty array of positive integers' });
+  }
+
+  try {
+    const card = await updateCardNetworks(id, networkIds);
+    if (!card) {
+      return res.status(404).json({ success: false, message: 'card not found' });
+    }
+    return res.json({ success: true, data: card });
+  } catch (error) {
+    return sendCatalogError(res, error, 'unable to update card');
   }
 });
 
