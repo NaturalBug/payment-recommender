@@ -40,6 +40,23 @@
         <section class="promotion-review-section">
           <div class="section-heading promotion-review-heading">
             <div>
+              <h2>Imported cards</h2>
+              <p class="muted">Confirm each card's issuer, name, and payment networks before publishing it to the catalog. Cards without a confirmed network cannot be published.</p>
+            </div>
+            <label class="promotion-filter">
+              Status
+              <select id="card-draft-status" name="cardDraftStatus">
+                <option value="pending_review" selected>Pending review</option>
+                <option value="published">Published</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </label>
+          </div>
+          <div id="card-drafts" class="card-draft-list"></div>
+        </section>
+        <section class="promotion-review-section">
+          <div class="section-heading promotion-review-heading">
+            <div>
               <h2>Imported promotions</h2>
               <p class="muted">Review each draft's origin, eligibility, payment methods, and structured exclusions before publishing.</p>
             </div>

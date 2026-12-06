@@ -3,5 +3,5 @@ export function normalizeMerchantName(value: string): string {
 }
 
 export function normalizePaymentMethodKey(value: string): string {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }

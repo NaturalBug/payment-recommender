@@ -8,7 +8,8 @@ import {
   listCards,
   listIssuers,
   listRecommendationCards,
-  replaceMerchantCardRules
+  replaceMerchantCardRules,
+  updateCardNetworks
 } from '../repositories/cardRepository';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { RepositoryConflictError, RepositoryValidationError } from '../repositories/errors';
@@ -323,6 +324,26 @@ describe('card schema', () => {
     await expect(deleteCard(card.id)).resolves.toBe(false);
     await expect(deleteIssuer(issuer.id)).resolves.toBe(true);
     await expect(deleteIssuer(issuer.id)).resolves.toBe(false);
+  });
+
+  test('replaces the networks of an existing card and validates the new set', async () => {
+    const issuer = await createIssuer('Example Bank');
+    const visa = await createNetwork('Visa');
+    const mastercard = await createNetwork('Mastercard');
+    const wallet = await prisma.paymentMethod.create({
+      data: { name: 'Wallet', normalizedName: 'wallet', type: 'mobile_payment' }
+    });
+    const card = await createCard({ name: 'Example Platinum', kind: 'credit', issuerId: issuer.id, networkIds: [visa.id] });
+
+    const updated = await updateCardNetworks(card.id, [mastercard.id, visa.id]);
+
+    expect(updated?.networkIds).toEqual([visa.id, mastercard.id].sort((a, b) => a - b));
+    expect((await updateCardNetworks(card.id, [mastercard.id]))?.networkIds).toEqual([mastercard.id]);
+    await expect(updateCardNetworks(card.id, [])).rejects.toBeInstanceOf(RepositoryValidationError);
+    await expect(updateCardNetworks(card.id, [wallet.id])).rejects.toBeInstanceOf(RepositoryValidationError);
+    await expect(updateCardNetworks(card.id, [visa.id, visa.id])).rejects.toBeInstanceOf(RepositoryValidationError);
+    await expect(updateCardNetworks(999999, [visa.id])).resolves.toBeNull();
+    expect((await listCards())[0].networkIds).toEqual([mastercard.id]);
   });
 
   test('rejects deleting an issuer that still has catalog cards', async () => {

@@ -172,9 +172,11 @@ button {
 }
 
 .table-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
+  text-align: right;
+}
+
+.table-actions button + button {
+  margin-left: 8px;
 }
 
 .inline-form {
@@ -215,6 +217,7 @@ th, td {
   border-bottom: 1px solid #e6edf4;
   padding: 10px 8px;
   text-align: left;
+  vertical-align: middle;
   white-space: nowrap;
 }
 
@@ -514,4 +517,75 @@ th, td {
 
 .card-rules-form[hidden] {
   display: none;
+}
+
+.card-draft-list {
+  display: grid;
+  gap: 12px;
+}
+
+.card-draft {
+  border: 1px solid #e6edf4;
+  border-radius: 12px;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+
+.card-draft-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.card-draft-fields label {
+  display: grid;
+  gap: 6px;
+}
+
+.card-draft-networks {
+  border: 1px solid #dfe6ee;
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.card-draft-network {
+  align-items: center;
+  display: inline-flex;
+  flex-direction: row;
+  gap: 6px;
+}
+
+.card-draft-network input {
+  padding: 0;
+  width: auto;
+}
+
+.card-draft-note {
+  margin: 0;
+}
+
+.card-draft-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.card-draft-actions button {
+  font-size: 1rem;
+  padding: 10px 16px;
+}
+
+.card-network-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.table-actions .secondary-button {
+  font-size: 0.85rem;
+  padding: 6px 10px;
 }

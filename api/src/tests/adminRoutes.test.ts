@@ -1245,6 +1245,29 @@ describe('admin routes', () => {
       expect(responses.map((response) => response.status)).toEqual([401, 401, 401]);
     });
 
+    test('updates the networks of an existing card', async () => {
+      const visa = await prisma.paymentMethod.findFirstOrThrow({ where: { name: 'VISA' } });
+      const other = await prisma.paymentMethod.create({
+        data: { name: 'Route JCB', normalizedName: 'routejcb', type: 'credit_card' }
+      });
+      const issuer = await request(app).post('/api/admin/issuers').set(key).send({ name: 'Patch Bank' });
+      const card = await request(app)
+        .post('/api/admin/cards')
+        .set(key)
+        .send({ name: 'Patch Card', kind: 'credit', issuerId: issuer.body.data.id, networkIds: [visa.id] });
+
+      const updated = await request(app).patch(`/api/admin/cards/${card.body.data.id}`).set(key).send({ networkIds: [other.id] });
+      const invalid = await request(app).patch(`/api/admin/cards/${card.body.data.id}`).set(key).send({ networkIds: [] });
+      const missing = await request(app).patch('/api/admin/cards/999999').set(key).send({ networkIds: [visa.id] });
+      const unauthorized = await request(app).patch(`/api/admin/cards/${card.body.data.id}`).send({ networkIds: [visa.id] });
+
+      expect(updated.status).toBe(200);
+      expect(updated.body.data.networkIds).toEqual([other.id]);
+      expect(invalid.status).toBe(400);
+      expect(missing.status).toBe(404);
+      expect(unauthorized.status).toBe(401);
+    });
+
     test('creates, lists, and deletes issuers and cards', async () => {
       const network = await prisma.paymentMethod.findFirstOrThrow({ where: { name: 'VISA' } });
       const issuer = await request(app).post('/api/admin/issuers').set(key).send({ name: 'CTBC' });

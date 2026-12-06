@@ -27,6 +27,8 @@ const fixedDiscountAmountInput = document.getElementById('fixed-discount-amount'
 const promotionDraftStatusFilter = document.getElementById('promotion-draft-status');
 const importRunsContainer = document.getElementById('import-runs');
 const promotionDraftsContainer = document.getElementById('promotion-drafts');
+const cardDraftStatusFilter = document.getElementById('card-draft-status');
+const cardDraftsContainer = document.getElementById('card-drafts');
 const adminApiKeyInput = document.getElementById('admin-api-key');
 const connectAdminButton = document.getElementById('connect-admin');
 const catalogControls = document.getElementById('catalog-controls');
@@ -52,6 +54,7 @@ let physicalOutlets = [];
 let merchantBranches = [];
 let importRuns = [];
 let promotionDrafts = [];
+let cardDrafts = [];
 let issuers = [];
 let cards = [];
 let acceptanceRequestGeneration = 0;
@@ -189,6 +192,12 @@ async function fetchImportRuns() {
 async function fetchPromotionDrafts(status = promotionDraftStatusFilter.value) {
   const query = status ? `?status=${encodeURIComponent(status)}` : '';
   const json = await requestJson(`/api/admin/promotion-drafts${query}`);
+  return json.data || [];
+}
+
+async function fetchCardDrafts(status = cardDraftStatusFilter.value) {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const json = await requestJson(`/api/admin/card-drafts${query}`);
   return json.data || [];
 }
 
@@ -835,6 +844,85 @@ async function renderAcceptedPaymentMethods() {
   await renderCardRules(acceptedWithTypes, merchantId, isCurrent);
 }
 
+function renderCardDrafts() {
+  const creditNetworks = paymentMethods.filter((method) => method.type === 'credit_card');
+  if (!cardDrafts.length) {
+    cardDraftsContainer.innerHTML = '<p class="muted">No card drafts for this status.</p>';
+    return;
+  }
+
+  cardDraftsContainer.innerHTML = cardDrafts.map((draft) => {
+    const editable = draft.status === 'pending_review';
+    const detected = draft.suggestedNetworks.length ? draft.suggestedNetworks.join(', ') : 'none';
+    const unmapped = draft.suggestedNetworks.length && !draft.networkIds.length
+      ? ' (not matched to any payment method in the catalog; tick the right network manually or add it under Payment methods first)'
+      : '';
+    return `
+      <article class="card-draft" data-card-draft-id="${draft.id}">
+        <div class="card-draft-fields">
+          <label>Issuer<input name="issuerName" value="${escapeHtml(draft.issuerName)}" ${editable ? '' : 'disabled'} /></label>
+          <label>Card name<input name="cardName" value="${escapeHtml(draft.cardName)}" ${editable ? '' : 'disabled'} /></label>
+        </div>
+        <fieldset class="card-draft-networks" ${editable ? '' : 'disabled'}>
+          <legend>Payment networks this card supports (tick at least one)</legend>
+          ${creditNetworks.length ? creditNetworks.map((method) => `
+            <label class="card-draft-network"><input type="checkbox" name="networkIds" value="${method.id}" ${draft.networkIds.includes(method.id) ? 'checked' : ''} /> ${escapeHtml(method.name)}</label>`).join('') : '<span class="muted">No credit_card payment methods in the catalog yet.</span>'}
+        </fieldset>
+        <p class="muted card-draft-note">Detected on the bank page: ${escapeHtml(detected)}${escapeHtml(unmapped)}. <a href="${escapeHtml(draft.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open official page</a></p>
+        <div class="card-draft-actions">
+          ${editable ? `
+            <button type="button" data-card-draft-action="publish">Publish</button>
+            <button type="button" class="danger-button" data-card-draft-action="reject">Reject</button>` : ''}
+          ${draft.status === 'rejected' ? '<button type="button" data-card-draft-action="reopen">Reopen</button>' : ''}
+        </div>
+      </article>`;
+  }).join('');
+}
+
+function collectCardDraftPayload(row) {
+  return {
+    issuerName: row.querySelector('[name="issuerName"]').value,
+    cardName: row.querySelector('[name="cardName"]').value,
+    networkIds: [...row.querySelectorAll('input[name="networkIds"]:checked')].map((input) => Number(input.value))
+  };
+}
+
+cardDraftStatusFilter.addEventListener('change', async () => {
+  try {
+    cardDrafts = await fetchCardDrafts();
+    renderCardDrafts();
+  } catch (error) {
+    setCatalogStatus(error.message, true);
+  }
+});
+
+cardDraftsContainer.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-card-draft-action]');
+  const row = button?.closest('[data-card-draft-id]');
+  if (!row) {
+    return;
+  }
+
+  const id = encodeURIComponent(row.dataset.cardDraftId);
+  const action = button.dataset.cardDraftAction;
+  button.disabled = true;
+
+  try {
+    if (action === 'publish') {
+      await requestJson(`/api/admin/card-drafts/${id}`, { method: 'PATCH', body: JSON.stringify(collectCardDraftPayload(row)) });
+    }
+    await requestJson(`/api/admin/card-drafts/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+    if (action === 'reopen') {
+      cardDraftStatusFilter.value = 'pending_review';
+    }
+    await refreshCatalog();
+    setCatalogStatus(`Card draft #${row.dataset.cardDraftId}: ${action} succeeded.`);
+  } catch (error) {
+    button.disabled = false;
+    setCatalogStatus(error.message, true);
+  }
+});
+
 function renderIssuersAndCards() {
   const creditNetworks = paymentMethods.filter((method) => method.type === 'credit_card');
   const issuerName = (id) => issuers.find((issuer) => issuer.id === id)?.name || id;
@@ -860,8 +948,14 @@ function renderIssuersAndCards() {
         <td>${escapeHtml(card.name)}</td>
         <td>${escapeHtml(card.kind)}</td>
         <td>${escapeHtml(issuerName(card.issuerId))}</td>
-        <td>${escapeHtml(card.networkIds.map(networkName).join(', '))}</td>
-        <td class="table-actions"><button type="button" class="danger-button delete-card" data-card-id="${card.id}">Delete</button></td>
+        <td>
+          <div class="card-network-edit">${creditNetworks.map((method) => `
+            <label class="card-draft-network"><input type="checkbox" name="cardNetworkIds" value="${method.id}" ${card.networkIds.includes(method.id) ? 'checked' : ''} /> ${escapeHtml(method.name)}</label>`).join('')}</div>
+        </td>
+        <td class="table-actions">
+          <button type="button" class="secondary-button save-card-networks" data-card-id="${card.id}">Save networks</button>
+          <button type="button" class="danger-button delete-card" data-card-id="${card.id}">Delete</button>
+        </td>
       </tr>`).join('')}</tbody></table>`
     : '<p class="muted">No cards yet.</p>';
 }
@@ -969,7 +1063,7 @@ function setCatalogStatus(message, isError = false) {
 }
 
 async function refreshCatalog() {
-  const [merchantData, paymentMethodData, paymentMethodTypeData, promotionData, rewardRuleData, importRunData, promotionDraftData, outletData, issuerData, cardData] = await Promise.all([
+  const [merchantData, paymentMethodData, paymentMethodTypeData, promotionData, rewardRuleData, importRunData, promotionDraftData, outletData, issuerData, cardData, cardDraftData] = await Promise.all([
     fetchMerchants(),
     fetchPaymentMethods(),
     fetchPaymentMethodTypes(),
@@ -979,7 +1073,8 @@ async function refreshCatalog() {
     fetchPromotionDrafts(),
     fetchOutlets(),
     fetchIssuers(),
-    fetchCards()
+    fetchCards(),
+    fetchCardDrafts()
   ]);
   merchants = merchantData;
   paymentMethods = paymentMethodData;
@@ -991,6 +1086,7 @@ async function refreshCatalog() {
   merchantBranches = (await Promise.all(merchants.map((merchant) => fetchMerchantBranches(merchant.id)))).flat();
   importRuns = importRunData;
   promotionDrafts = promotionDraftData;
+  cardDrafts = cardDraftData;
   renderMerchantOptions();
   renderPaymentMethodOptions();
   renderMerchants();
@@ -1004,6 +1100,7 @@ async function refreshCatalog() {
   renderImportRuns();
   await renderAcceptedPaymentMethods();
   renderPromotionDrafts();
+  renderCardDrafts();
   setCatalogStatus(`Loaded ${merchants.length} merchants, ${paymentMethods.length} payment methods, ${rewardRuleData.length} reward rules, ${importRuns.length} import runs, and ${promotionDrafts.length} imported promotion drafts.`);
 }
 
@@ -1376,6 +1473,27 @@ cardForm.addEventListener('submit', async (event) => {
 });
 
 cardsContainer.addEventListener('click', async (event) => {
+  const saveButton = event.target.closest('.save-card-networks');
+  if (saveButton) {
+    const networkIds = [...saveButton.closest('tr').querySelectorAll('input[name="cardNetworkIds"]:checked')]
+      .map((input) => Number(input.value));
+    if (networkIds.length === 0) {
+      setCatalogStatus('Tick at least one payment network.', true);
+      return;
+    }
+    try {
+      await requestJson(`/api/admin/cards/${encodeURIComponent(saveButton.dataset.cardId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ networkIds })
+      });
+      await refreshCatalog();
+      setCatalogStatus('Saved card networks.');
+    } catch (error) {
+      setCatalogStatus(error.message, true);
+    }
+    return;
+  }
+
   const button = event.target.closest('.delete-card');
   if (!button) {
     return;

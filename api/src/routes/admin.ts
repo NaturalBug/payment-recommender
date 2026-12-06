@@ -33,8 +33,17 @@ import {
   getMerchantCardRules,
   listCards,
   listIssuers,
-  replaceMerchantCardRules
+  replaceMerchantCardRules,
+  updateCardNetworks
 } from '../repositories/cardRepository';
+import {
+  listCardDrafts,
+  publishCardDraft,
+  rejectCardDraft,
+  reopenCardDraft,
+  updateCardDraft,
+  type CardDraftStatus
+} from '../repositories/cardDraftRepository';
 import { createMerchantBranch, listMerchantBranches } from '../repositories/merchantBranchRepository';
 import { createOutlet, listOutlets } from '../repositories/outletRepository';
 import {
@@ -722,6 +731,32 @@ router.post('/cards', async (req, res) => {
   }
 });
 
+router.patch('/cards/:id', async (req, res) => {
+  const id = parsePositiveIntId(req.params.id);
+  if (id === null) {
+    return res.status(404).json({ success: false, message: 'card not found' });
+  }
+
+  const { networkIds } = req.body ?? {};
+  if (
+    !Array.isArray(networkIds) ||
+    networkIds.length === 0 ||
+    !networkIds.every((networkId) => Number.isInteger(networkId) && networkId > 0)
+  ) {
+    return res.status(400).json({ success: false, message: 'networkIds must be a non-empty array of positive integers' });
+  }
+
+  try {
+    const card = await updateCardNetworks(id, networkIds);
+    if (!card) {
+      return res.status(404).json({ success: false, message: 'card not found' });
+    }
+    return res.json({ success: true, data: card });
+  } catch (error) {
+    return sendCatalogError(res, error, 'unable to update card');
+  }
+});
+
 router.delete('/cards/:id', async (req, res) => {
   const id = parsePositiveIntId(req.params.id);
   if (id === null) {
@@ -1272,6 +1307,94 @@ router.post('/promotion-drafts/:id/reopen', async (req, res) => {
 // ---------------------------------------------------------------------------
 // Reward Rules
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Imported Card Review
+// ---------------------------------------------------------------------------
+
+const cardDraftStatuses: CardDraftStatus[] = ['pending_review', 'published', 'rejected'];
+
+function serializeCardDraft<T extends { fetchedAt: Date }>(draft: T) {
+  return { ...draft, fetchedAt: draft.fetchedAt.toISOString() };
+}
+
+router.get('/card-drafts', async (req, res) => {
+  const rawStatus = req.query.status;
+  if (rawStatus !== undefined && (
+    typeof rawStatus !== 'string' || !cardDraftStatuses.includes(rawStatus as CardDraftStatus)
+  )) {
+    return res.status(400).json({ success: false, message: 'status is invalid' });
+  }
+
+  try {
+    const drafts = await listCardDrafts(rawStatus as CardDraftStatus | undefined);
+    return res.json({ success: true, data: drafts.map(serializeCardDraft) });
+  } catch (error) {
+    return sendCatalogError(res, error, 'unable to list card drafts');
+  }
+});
+
+router.patch('/card-drafts/:id', async (req, res) => {
+  const id = parsePositiveIntId(req.params.id);
+  if (id === null) {
+    return res.status(404).json({ success: false, message: 'card draft not found' });
+  }
+
+  const { cardName, issuerName, networkIds } = req.body ?? {};
+  if (cardName !== undefined && typeof cardName !== 'string') {
+    return res.status(400).json({ success: false, message: 'cardName must be a string' });
+  }
+  if (issuerName !== undefined && typeof issuerName !== 'string') {
+    return res.status(400).json({ success: false, message: 'issuerName must be a string' });
+  }
+  if (networkIds !== undefined && (
+    !Array.isArray(networkIds) || !networkIds.every((value) => Number.isInteger(value) && value > 0)
+  )) {
+    return res.status(400).json({ success: false, message: 'networkIds must be an array of positive integers' });
+  }
+
+  try {
+    return res.json({
+      success: true,
+      data: serializeCardDraft(await updateCardDraft(id, { cardName, issuerName, networkIds }))
+    });
+  } catch (error) {
+    return sendCatalogError(res, error, 'unable to update card draft');
+  }
+});
+
+router.post('/card-drafts/:id/publish', async (req, res) => {
+  const id = parsePositiveIntId(req.params.id);
+  if (id === null) {
+    return res.status(404).json({ success: false, message: 'card draft not found' });
+  }
+
+  try {
+    const result = await publishCardDraft(id);
+    return res.status(201).json({
+      success: true,
+      data: { draft: serializeCardDraft(result.draft), card: result.card }
+    });
+  } catch (error) {
+    return sendCatalogError(res, error, 'unable to publish card draft');
+  }
+});
+
+for (const [action, handler] of [['reject', rejectCardDraft], ['reopen', reopenCardDraft]] as const) {
+  router.post(`/card-drafts/:id/${action}`, async (req, res) => {
+    const id = parsePositiveIntId(req.params.id);
+    if (id === null) {
+      return res.status(404).json({ success: false, message: 'card draft not found' });
+    }
+
+    try {
+      return res.json({ success: true, data: serializeCardDraft(await handler(id)) });
+    } catch (error) {
+      return sendCatalogError(res, error, `unable to ${action} card draft`);
+    }
+  });
+}
+
 
 router.get('/reward-rules', async (_req, res) => {
   try {

@@ -84,7 +84,7 @@ describe('data persistence', () => {
       const rewardRuleCount = await prisma.rewardRule.count();
 
       expect(merchantCount).toBe(4);
-      expect(paymentMethodCount).toBe(5);
+      expect(paymentMethodCount).toBe(9);
       expect(acceptanceCount).toBe(8);
       expect(rewardRuleCount).toBe(8);
     } finally {
