@@ -1132,8 +1132,20 @@ export async function publishPromotionDraft(id: number): Promise<PublishedDraftR
       });
 
       if (isBankRewardSource(draft.source) && draft.supersedesDraftId !== null) {
+        const supersededDraftIds: number[] = [];
+        const visitedDraftIds = new Set<number>();
+        let currentDraftId: number | null = draft.supersedesDraftId;
+        while (currentDraftId !== null && !visitedDraftIds.has(currentDraftId)) {
+          visitedDraftIds.add(currentDraftId);
+          supersededDraftIds.push(currentDraftId);
+          const ancestor: { supersedesDraftId: number | null } | null = await transaction.promotionDraft.findUnique({
+            where: { id: currentDraftId },
+            select: { supersedesDraftId: true }
+          });
+          currentDraftId = ancestor?.supersedesDraftId ?? null;
+        }
         await transaction.promotion.updateMany({
-          where: { sourceDraftId: draft.supersedesDraftId },
+          where: { sourceDraftId: { in: supersededDraftIds }, active: true },
           data: { active: false }
         });
       }

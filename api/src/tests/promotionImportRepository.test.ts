@@ -1167,6 +1167,109 @@ describe('promotion import repository', () => {
     expect(publishedV2.promotion).toMatchObject({ sourceDraftId: changedV2.id });
   });
 
+  test('keeps published bank promotions active when a changed version is rejected, then deactivates ancestor promotions when a later superseding draft is published', async () => {
+    const merchant = await createMerchant('Version Lineage Merchant');
+    const visa = await createPaymentMethod({ name: 'Version Lineage VISA', type: 'credit_card' });
+    const issuer = await prisma.issuer.create({
+      data: { name: 'Version Lineage Issuer', normalizedName: 'version lineage issuer' }
+    });
+    const card = await prisma.card.create({
+      data: {
+        name: 'Version Lineage Card',
+        kind: 'credit',
+        issuerId: issuer.id,
+        networks: { create: [{ networkId: visa.id }] }
+      }
+    });
+    const { draft, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:version-lineage',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:version-lineage:v1'
+    });
+
+    await updatePromotionDraft(draft.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.03,
+      amountThreshold: 100,
+      validityStart: new Date('2026-10-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-10-31T23:59:59.000Z')
+    });
+    const publishedV1 = await publishPromotionDraft(draft.id);
+
+    const changedV2 = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:version-lineage:v2'
+    });
+    expect(changedV2).toMatchObject({ status: 'pending_review', supersedesDraftId: draft.id });
+    await expect(
+      prisma.promotion.findUniqueOrThrow({
+        where: { id: publishedV1.promotion.id },
+        select: { active: true }
+      })
+    ).resolves.toMatchObject({ active: true });
+
+    await rejectPromotionDraft(changedV2.id, 'Incorrect parsed threshold');
+    await expect(
+      prisma.promotion.findUniqueOrThrow({
+        where: { id: publishedV1.promotion.id },
+        select: { active: true }
+      })
+    ).resolves.toMatchObject({ active: true });
+
+    const changedV3 = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v3',
+      sourceFingerprint: 'bank-taishin:merchant:version-lineage:v3'
+    });
+    expect(changedV3).toMatchObject({ status: 'pending_review', supersedesDraftId: changedV2.id });
+
+    await updatePromotionDraft(changedV3.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.06,
+      amountThreshold: 200,
+      validityStart: new Date('2026-11-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-11-30T23:59:59.000Z')
+    });
+    const publishedV3 = await publishPromotionDraft(changedV3.id);
+
+    await expect(
+      prisma.promotion.findUniqueOrThrow({
+        where: { id: publishedV1.promotion.id },
+        select: { active: true }
+      })
+    ).resolves.toMatchObject({ active: false });
+    await expect(
+      prisma.promotion.findMany({
+        where: { active: true },
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          sourceDraftId: true,
+          cashbackRate: true,
+          amountThreshold: true
+        }
+      })
+    ).resolves.toEqual([
+      {
+        id: publishedV3.promotion.id,
+        sourceDraftId: changedV3.id,
+        cashbackRate: new Prisma.Decimal(0.06),
+        amountThreshold: 200
+      }
+    ]);
+  });
+
   test('rejects publishing bank drafts without card or issuer scope and with invalid card-network relationships', async () => {
     const merchant = await createMerchant('Validation Merchant');
     const visa = await createPaymentMethod({ name: 'Validation VISA', type: 'credit_card' });
