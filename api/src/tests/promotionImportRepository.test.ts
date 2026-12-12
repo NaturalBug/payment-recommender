@@ -1270,7 +1270,7 @@ describe('promotion import repository', () => {
     ]);
   });
 
-  test('rejects publishing bank drafts without card or issuer scope and with invalid card-network relationships', async () => {
+  test('rejects publishing bank drafts with outlet origins, without card or issuer scope, and with invalid card-network relationships', async () => {
     const merchant = await createMerchant('Validation Merchant');
     const visa = await createPaymentMethod({ name: 'Validation VISA', type: 'credit_card' });
     const mastercard = await createPaymentMethod({ name: 'Validation Mastercard', type: 'credit_card' });
@@ -1309,6 +1309,28 @@ describe('promotion import repository', () => {
       validityEnd: new Date('2026-12-31T23:59:59.000Z')
     });
     await expect(publishPromotionDraft(withoutScope.draft.id)).rejects.toBeInstanceOf(RepositoryValidationError);
+
+    const outletOrigin = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:outlet-origin',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:outlet-origin:v1'
+    });
+    const outlet = await prisma.outlet.create({
+      data: { name: 'Validation Mall', normalizedName: 'validationmall' }
+    });
+    await updatePromotionDraft(outletOrigin.draft.id, {
+      originType: 'outlet',
+      originOutletIds: [outlet.id],
+      eligibilityType: 'outlet',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuerA.id],
+      cardIds: [issuerACard.id],
+      cashbackRate: 0.02,
+      amountThreshold: 0,
+      validityStart: new Date('2026-12-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-12-31T23:59:59.000Z')
+    });
+    await expect(publishPromotionDraft(outletOrigin.draft.id)).rejects.toBeInstanceOf(RepositoryValidationError);
 
     const mismatchedIssuer = await createBankDraftFixture({
       sourceIdentity: 'bank-taishin:merchant:mismatched-issuer',

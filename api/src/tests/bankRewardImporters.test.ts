@@ -129,6 +129,16 @@ describe('bank merchant reward importers', () => {
     await expect(adapter.import()).rejects.toThrow('unrecognized list layout for taishin');
   });
 
+  test('fails explicitly when the fubon list page layout is unrecognized', async () => {
+    const adapter = createFubonRewardImporter(
+      pageMap({
+        [fubonListUrl]: '<html><body><div>loading...</div></body></html>'
+      })
+    );
+
+    await expect(adapter.import()).rejects.toThrow('unrecognized list layout for fubon');
+  });
+
   test('keeps other offers when one detail fetch fails and records a warning', async () => {
     const adapter = createFubonRewardImporter(
       pageMap({

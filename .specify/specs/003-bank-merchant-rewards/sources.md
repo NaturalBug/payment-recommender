@@ -37,6 +37,8 @@ Request timeout: 30s
   - Static list HTML does not expose stable server-rendered `shopInfo?sno=` anchors.
   - Offer results are populated by client-side JS calling `/api/client/CreditCardDiscount/DiscountSearchResult?sc_lang=zh-TW`.
   - Under no-script/no-workaround constraints, static list-to-detail extraction is not reliably supported.
+- **Field-location evidence**:
+  - Title/content/date/benefit locations are intentionally **not mapped** for this phase because there is no stable script-free list-to-detail path to extract candidate offers.
 - **Multiple offers on one detail page**: Not confirmed in a static, script-free list flow.
 
 ## Taipei Fubon Bank (台北富邦銀行)
