@@ -1222,4 +1222,75 @@ describe('promotion import repository', () => {
     });
     await expect(publishPromotionDraft(mismatchedNetwork.draft.id)).rejects.toBeInstanceOf(RepositoryValidationError);
   });
+
+  test('returns the same winner when concurrent bank upserts race on sourceFingerprint uniqueness', async () => {
+    const sourceFingerprint = 'bank-taishin:merchant:race:v1';
+    const sourceIdentity = 'bank-taishin:merchant:race';
+    const run = await createImportRun('bank-taishin');
+
+    let activeBarrier = true;
+    let waitingFindUniqueCount = 0;
+    let releaseBarrier: (() => void) | null = null;
+    const barrierReady = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+
+    prisma.$use(async (params, next) => {
+      const result = await next(params);
+
+      if (
+        activeBarrier &&
+        params.model === 'PromotionDraft' &&
+        params.action === 'findUnique' &&
+        params.args?.where?.sourceFingerprint === sourceFingerprint &&
+        result === null &&
+        waitingFindUniqueCount < 2
+      ) {
+        waitingFindUniqueCount += 1;
+        if (waitingFindUniqueCount === 2) {
+          releaseBarrier?.();
+        }
+        await barrierReady;
+      }
+
+      return result;
+    });
+
+    const input = {
+      importRunId: run.id,
+      source: 'bank-taishin' as const,
+      sourceIdentity,
+      sourceVersion: 'v1',
+      sourceFingerprint,
+      sourceUrl: 'https://official.example/bank/reward/race',
+      sourceTitle: 'Race test reward',
+      sourceContent: '8% cashback',
+      fetchedAt: new Date('2026-10-15T00:00:00.000Z'),
+      suggestions: {
+        merchantNames: ['Race Mart'],
+        issuerNames: ['Race Issuer'],
+        cardNames: ['Race Card'],
+        networkNames: ['VISA']
+      }
+    };
+
+    try {
+      const [first, second] = await Promise.all([
+        upsertBankRewardDraft(input),
+        upsertBankRewardDraft(input)
+      ]);
+
+      expect(waitingFindUniqueCount).toBe(2);
+      expect(first.id).toBe(second.id);
+      expect(first.sourceFingerprint).toBe(sourceFingerprint);
+      expect(second.sourceFingerprint).toBe(sourceFingerprint);
+      await expect(
+        prisma.promotionDraft.count({
+          where: { sourceFingerprint }
+        })
+      ).resolves.toBe(1);
+    } finally {
+      activeBarrier = false;
+    }
+  });
 });
