@@ -63,7 +63,7 @@ export type BankRewardImportSource = `bank-${BankRewardBankId}`;
 
 export type ImportSource = 'line-pay' | 'jko-pay' | 'ipass-money' | BankRewardImportSource;
 
-export type ImportRunStatus = 'running' | 'completed' | 'failed';
+export type ImportRunStatus = 'running' | 'completed' | 'partial' | 'failed';
 
 export type PromotionDraftStatus = 'pending_review' | 'published' | 'rejected' | 'superseded';
 

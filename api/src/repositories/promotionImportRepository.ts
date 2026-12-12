@@ -721,14 +721,19 @@ export async function createImportRun(source: ImportSource): Promise<ImportRunRe
   return toImportRunRecord(run);
 }
 
-export async function completeImportRun(id: number, draftCount: number): Promise<void> {
+export async function completeImportRun(
+  id: number,
+  draftCount: number,
+  status: 'completed' | 'partial' = 'completed',
+  errorMessage: string | null = null
+): Promise<void> {
   await prisma.importRun.update({
     where: { id },
     data: {
-      status: 'completed',
+      status,
       completedAt: new Date(),
       draftCount,
-      errorMessage: null
+      errorMessage
     }
   });
 }
