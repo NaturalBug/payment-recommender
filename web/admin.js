@@ -768,8 +768,8 @@ function renderPromotionDrafts() {
           <div><dt>Fetched</dt><dd>${escapeHtml(new Date(draft.fetchedAt).toLocaleString())}</dd></div>
           <div><dt>Source identity</dt><dd>${escapeHtml(sourceIdentity)}</dd></div>
           <div><dt>Source version</dt><dd>${escapeHtml(sourceVersion)}</dd></div>
-          <div><dt>Supersedes draft</dt><dd>${supersedesDraftId ? `#${escapeHtml(supersedesDraftId)}` : '—'}</dd></div>
-          <div><dt>Superseded by draft</dt><dd>${supersededByDraftId ? `#${escapeHtml(supersededByDraftId)}` : '—'}</dd></div>
+          <div><dt>Supersedes draft</dt><dd>${supersedesDraftId ? `<a href="#draft-${escapeHtml(supersedesDraftId)}">#${escapeHtml(supersedesDraftId)}</a>` : '—'}</dd></div>
+          <div><dt>Superseded by draft</dt><dd>${supersededByDraftId ? `<a href="#draft-${escapeHtml(supersededByDraftId)}">#${escapeHtml(supersededByDraftId)}</a>` : '—'}</dd></div>
           <div class="promotion-draft-meta-wide"><dt>Source URL</dt><dd>${sourceUrlMarkup}</dd></div>
         </dl>
         <div class="promotion-draft-suggestions">
