@@ -73,6 +73,7 @@ type PromotionDraftRow = {
   branchId: number | null;
   rewardRuleId: number | null;
   supersedesDraftId: number | null;
+  supersededByDrafts: { id: number }[];
   reviewedAt: Date | null;
   rejectionReason: string | null;
 };
@@ -141,6 +142,7 @@ const promotionDraftSelect = {
   branchId: true,
   rewardRuleId: true,
   supersedesDraftId: true,
+  supersededByDrafts: { select: { id: true } },
   reviewedAt: true,
   rejectionReason: true
 } as const;
@@ -237,6 +239,9 @@ function toPromotionDraftRecord(row: PromotionDraftRow): PromotionDraftRecord {
     outletId: row.branchId,
     rewardRuleId: row.rewardRuleId,
     supersedesDraftId: row.supersedesDraftId,
+    supersededByDraftId: row.supersededByDrafts.reduce((latestId, draft) => (
+      draft.id > latestId ? draft.id : latestId
+    ), 0) || null,
     reviewedAt: row.reviewedAt,
     rejectionReason: row.rejectionReason
   };

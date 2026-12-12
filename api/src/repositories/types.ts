@@ -177,6 +177,7 @@ export type PromotionDraftRecord = {
   outletId?: number | null;
   rewardRuleId?: number | null;
   supersedesDraftId?: number | null;
+  supersededByDraftId?: number | null;
   reviewedAt?: Date | null;
   rejectionReason?: string | null;
 };

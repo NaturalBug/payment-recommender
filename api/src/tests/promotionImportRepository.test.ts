@@ -1048,6 +1048,29 @@ describe('promotion import repository', () => {
     expect(repeatedV2.suggestions?.merchantNames).toEqual(['Versioned Merchant 2']);
   });
 
+  test('returns direct successor id on superseded bank draft lineage', async () => {
+    const { draft: first, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:successor-link',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:successor-link:v1'
+    });
+
+    const second = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:successor-link:v2'
+    });
+
+    const superseded = await listPromotionDrafts('superseded');
+    const predecessor = superseded.find((draft) => draft.id === first.id);
+
+    expect(predecessor).toMatchObject({
+      id: first.id,
+      supersedesDraftId: null,
+      supersededByDraftId: second.id
+    });
+  });
+
   test('keeps rejected bank versions rejected while creating a new pending change version', async () => {
     const { draft, input } = await createBankDraftFixture({
       sourceIdentity: 'bank-taishin:merchant:rejected',
