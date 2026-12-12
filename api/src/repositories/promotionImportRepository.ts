@@ -3,10 +3,13 @@ import prisma from '../lib/prisma';
 import { RepositoryConflictError, RepositoryValidationError } from './errors';
 import { promotionSelect, toPromotionRecord } from './promotionRepository';
 import type {
+  BankRewardDraftInput,
+  BankRewardImportSource,
   ImportRunRecord,
   ImportRunStatus,
   ImportSource,
   ImportedPromotionDraft,
+  PromotionDraftSuggestions,
   PromotionDraftRecord,
   PromotionDraftReviewInput,
   PromotionDraftStatus,
@@ -28,9 +31,12 @@ type PromotionDraftRow = {
   importRunId: number;
   source: string;
   sourceFingerprint: string;
+  sourceIdentity: string | null;
+  sourceVersion: string | null;
   sourceUrl: string;
   sourceTitle: string;
   sourceContent: string;
+  extractionSuggestions: string | null;
   fetchedAt: Date;
   parsedCashbackRate: unknown;
   parsedBenefitType: string | null;
@@ -66,6 +72,7 @@ type PromotionDraftRow = {
   promotionNote: string | null;
   branchId: number | null;
   rewardRuleId: number | null;
+  supersedesDraftId: number | null;
   reviewedAt: Date | null;
   rejectionReason: string | null;
 };
@@ -92,9 +99,12 @@ const promotionDraftSelect = {
   importRunId: true,
   source: true,
   sourceFingerprint: true,
+  sourceIdentity: true,
+  sourceVersion: true,
   sourceUrl: true,
   sourceTitle: true,
   sourceContent: true,
+  extractionSuggestions: true,
   fetchedAt: true,
   parsedCashbackRate: true,
   parsedBenefitType: true,
@@ -130,9 +140,12 @@ const promotionDraftSelect = {
   promotionNote: true,
   branchId: true,
   rewardRuleId: true,
+  supersedesDraftId: true,
   reviewedAt: true,
   rejectionReason: true
 } as const;
+
+const bankRewardSources: readonly BankRewardImportSource[] = ['bank-taishin', 'bank-esun', 'bank-fubon'];
 
 function toNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined) {
@@ -140,6 +153,28 @@ function toNullableNumber(value: unknown): number | null {
   }
 
   return Number(value);
+}
+
+function isBankRewardSource(source: string): source is BankRewardImportSource {
+  return bankRewardSources.includes(source as BankRewardImportSource);
+}
+
+function toSuggestions(value: string | null): PromotionDraftSuggestions | null {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(value) as PromotionDraftSuggestions;
+    return {
+      merchantNames: Array.isArray(parsed.merchantNames) ? parsed.merchantNames : [],
+      issuerNames: Array.isArray(parsed.issuerNames) ? parsed.issuerNames : [],
+      cardNames: Array.isArray(parsed.cardNames) ? parsed.cardNames : [],
+      networkNames: Array.isArray(parsed.networkNames) ? parsed.networkNames : []
+    };
+  } catch {
+    return null;
+  }
 }
 
 function toImportRunRecord(row: ImportRunRow): ImportRunRecord {
@@ -160,9 +195,12 @@ function toPromotionDraftRecord(row: PromotionDraftRow): PromotionDraftRecord {
     importRunId: row.importRunId,
     source: row.source as ImportSource,
     sourceFingerprint: row.sourceFingerprint,
+    sourceIdentity: row.sourceIdentity,
+    sourceVersion: row.sourceVersion,
     sourceUrl: row.sourceUrl,
     sourceTitle: row.sourceTitle,
     sourceContent: row.sourceContent,
+    suggestions: toSuggestions(row.extractionSuggestions),
     fetchedAt: row.fetchedAt,
     parsedCashbackRate: toNullableNumber(row.parsedCashbackRate),
     parsedBenefitType: row.parsedBenefitType as PromotionDraftRecord['parsedBenefitType'],
@@ -198,6 +236,7 @@ function toPromotionDraftRecord(row: PromotionDraftRow): PromotionDraftRecord {
     promotionNote: row.promotionNote,
     outletId: row.branchId,
     rewardRuleId: row.rewardRuleId,
+    supersedesDraftId: row.supersedesDraftId,
     reviewedAt: row.reviewedAt,
     rejectionReason: row.rejectionReason
   };
@@ -256,14 +295,59 @@ function validateReviewedPromotion(draft: PromotionDraftRow): asserts draft is P
   }
 }
 
+async function validateBankDraftPublication(
+  transaction: Prisma.TransactionClient,
+  draft: PromotionDraftRow
+): Promise<void> {
+  if (!isBankRewardSource(draft.source)) {
+    return;
+  }
+
+  if (draft.originType !== 'merchant' || draft.originMerchants.length === 0 || draft.originOutlets.length > 0) {
+    throw new RepositoryValidationError('bank reward draft requires merchant origin');
+  }
+
+  if (draft.issuers.length === 0 && draft.cards.length === 0) {
+    throw new RepositoryValidationError('bank reward draft requires at least one card or issuer');
+  }
+
+  const cardIds = draft.cards.map(({ cardId }) => cardId);
+  const issuerIds = draft.issuers.map(({ issuerId }) => issuerId);
+  const networkIds = draft.paymentMethods.map(({ paymentMethodId }) => paymentMethodId);
+
+  if (cardIds.length > 0 && issuerIds.length > 0) {
+    const cards = await transaction.card.findMany({
+      where: { id: { in: cardIds } },
+      select: { id: true, issuerId: true }
+    });
+    if (cards.length !== cardIds.length || cards.some((card) => !issuerIds.includes(card.issuerId))) {
+      throw new RepositoryValidationError('selected cards must belong to selected issuers');
+    }
+  }
+
+  if (cardIds.length > 0 && networkIds.length > 0) {
+    const coverage = await transaction.cardNetwork.findMany({
+      where: { cardId: { in: cardIds }, networkId: { in: networkIds } },
+      select: { cardId: true }
+    });
+    const coveredCardIds = new Set(coverage.map(({ cardId }) => cardId));
+    if (coveredCardIds.size !== cardIds.length) {
+      throw new RepositoryValidationError('selected cards must support at least one selected network');
+    }
+  }
+}
+
 function toDraftCreateData(input: ImportedPromotionDraft): Prisma.PromotionDraftUncheckedCreateInput {
   return {
     importRunId: input.importRunId,
     source: input.source,
     sourceFingerprint: input.sourceFingerprint,
+    sourceIdentity: null,
+    sourceVersion: null,
     sourceUrl: input.sourceUrl,
     sourceTitle: input.sourceTitle,
     sourceContent: input.sourceContent,
+    extractionSuggestions: null,
     fetchedAt: input.fetchedAt,
     parsedCashbackRate: input.parsedCashbackRate ?? null,
     parsedBenefitType: input.parsedBenefitType ?? null,
@@ -321,6 +405,27 @@ function toDraftUpdateData(
   }
 
   return data;
+}
+
+function toBankRewardDraftCreateData(input: BankRewardDraftInput): Prisma.PromotionDraftUncheckedCreateInput {
+  return {
+    ...toDraftCreateData(input),
+    sourceIdentity: input.sourceIdentity,
+    sourceVersion: input.sourceVersion,
+    extractionSuggestions: JSON.stringify(input.suggestions)
+  };
+}
+
+function toBankRewardDraftUpdateData(
+  input: BankRewardDraftInput,
+  existingDraft: PromotionDraftRow
+): Prisma.PromotionDraftUncheckedUpdateInput {
+  return {
+    ...toDraftUpdateData(input, existingDraft),
+    sourceIdentity: input.sourceIdentity,
+    sourceVersion: input.sourceVersion,
+    extractionSuggestions: JSON.stringify(input.suggestions)
+  };
 }
 
 function mapPrismaError(error: unknown, foreignKeyConflictMessage?: string): never {
@@ -715,6 +820,82 @@ export async function upsertPendingDraft(input: ImportedPromotionDraft): Promise
   }
 }
 
+export async function upsertBankRewardDraft(input: BankRewardDraftInput): Promise<PromotionDraftRecord> {
+  const existingDraft = await prisma.promotionDraft.findUnique({
+    where: { sourceFingerprint: input.sourceFingerprint },
+    select: promotionDraftSelect
+  });
+
+  if (existingDraft) {
+    if (existingDraft.status !== 'pending_review') {
+      return toPromotionDraftRecord(existingDraft);
+    }
+
+    try {
+      const updatedDraft = await writePendingDraft(
+        existingDraft.id,
+        toBankRewardDraftUpdateData(input, existingDraft)
+      );
+      if (updatedDraft.kind === 'missing') {
+        throw new RepositoryValidationError('promotion draft not found');
+      }
+      return toPromotionDraftRecord(updatedDraft.draft);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        throw new RepositoryValidationError('import run is invalid');
+      }
+      throw error;
+    }
+  }
+
+  try {
+    return await prisma.$transaction(async (transaction) => {
+      const latestVersion = await transaction.promotionDraft.findFirst({
+        where: {
+          source: input.source,
+          sourceIdentity: input.sourceIdentity
+        },
+        orderBy: [{ fetchedAt: 'desc' }, { id: 'desc' }],
+        select: promotionDraftSelect
+      });
+
+      const created = await transaction.promotionDraft.create({
+        data: {
+          ...toBankRewardDraftCreateData(input),
+          supersedesDraftId: latestVersion?.id ?? null
+        },
+        select: promotionDraftSelect
+      });
+
+      if (latestVersion?.status === 'pending_review') {
+        await transaction.promotionDraft.update({
+          where: { id: latestVersion.id },
+          data: { status: 'superseded' }
+        });
+      }
+
+      return toPromotionDraftRecord(created);
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      throw new RepositoryValidationError('import run is invalid');
+    }
+
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const duplicate = await prisma.promotionDraft.findUnique({
+        where: { sourceFingerprint: input.sourceFingerprint },
+        select: promotionDraftSelect
+      });
+      if (!duplicate) {
+        throw error;
+      }
+      return toPromotionDraftRecord(duplicate);
+    }
+
+    throw error;
+  }
+}
+
 export async function listPromotionDrafts(status?: PromotionDraftStatus): Promise<PromotionDraftRecord[]> {
   const drafts = await prisma.promotionDraft.findMany({
     where: status ? { status } : undefined,
@@ -850,6 +1031,7 @@ export async function publishPromotionDraft(id: number): Promise<PublishedDraftR
 
       ensureDraftIsEditable(draft);
       validateReviewedPromotion(draft);
+      await validateBankDraftPublication(transaction, draft);
       const originMerchantIds = draft.originMerchants.map(({ merchantId }) => merchantId);
       const originOutletIds = draft.originOutlets.map(({ outletId }) => outletId);
       const originCount = draft.originType === 'merchant'
@@ -938,6 +1120,13 @@ export async function publishPromotionDraft(id: number): Promise<PublishedDraftR
         },
         select: promotionDraftSelect
       });
+
+      if (isBankRewardSource(draft.source) && draft.supersedesDraftId !== null) {
+        await transaction.promotion.updateMany({
+          where: { sourceDraftId: draft.supersedesDraftId },
+          data: { active: false }
+        });
+      }
 
       return {
         draft: toPromotionDraftRecord(publishedDraft),

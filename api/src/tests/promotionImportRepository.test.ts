@@ -14,9 +14,14 @@ import {
   reopenPromotionDraft,
   rejectPromotionDraft,
   updatePromotionDraft,
+  upsertBankRewardDraft,
   upsertPendingDraft
 } from '../repositories/promotionImportRepository';
-import type { ImportedPromotionDraft, PromotionDraftReviewInput } from '../repositories/types';
+import type {
+  BankRewardDraftInput,
+  ImportedPromotionDraft,
+  PromotionDraftReviewInput
+} from '../repositories/types';
 
 describe('promotion import repository', () => {
   const concurrentPrisma = new PrismaClient({
@@ -88,6 +93,37 @@ describe('promotion import repository', () => {
     };
 
     return { draft, merchant, paymentMethod, reviewInput };
+  }
+
+  async function createBankDraftFixture(overrides: Partial<BankRewardDraftInput> = {}) {
+    const source = overrides.source ?? 'bank-taishin';
+    const run = await createImportRun(source);
+    const input: BankRewardDraftInput = {
+      importRunId: run.id,
+      source,
+      sourceIdentity: overrides.sourceIdentity ?? `${source}:merchant:example`,
+      sourceVersion: overrides.sourceVersion ?? 'v1',
+      sourceFingerprint: overrides.sourceFingerprint ?? `${source}:merchant:example:v1`,
+      sourceUrl: overrides.sourceUrl ?? 'https://official.example/bank/reward',
+      sourceTitle: overrides.sourceTitle ?? 'Bank reward',
+      sourceContent: overrides.sourceContent ?? 'up to 8% cashback',
+      fetchedAt: overrides.fetchedAt ?? new Date('2026-10-01T00:00:00.000Z'),
+      parsedBenefitType: overrides.parsedBenefitType,
+      parsedCashbackRate: overrides.parsedCashbackRate,
+      parsedFixedDiscountAmount: overrides.parsedFixedDiscountAmount,
+      parsedAmountThreshold: overrides.parsedAmountThreshold,
+      parsedValidityStart: overrides.parsedValidityStart,
+      parsedValidityEnd: overrides.parsedValidityEnd,
+      suggestions: overrides.suggestions ?? {
+        merchantNames: ['Example Mart'],
+        issuerNames: ['Taishin Bank'],
+        cardNames: ['Infinite Card'],
+        networkNames: ['VISA']
+      }
+    };
+
+    const draft = await upsertBankRewardDraft(input);
+    return { run, input, draft };
   }
 
   async function withConcurrentDraftFinalization<T>(
@@ -879,5 +915,311 @@ describe('promotion import repository', () => {
     await rejectPromotionDraft(draft.id, 'Already reviewed');
 
     await expect(publishPromotionDraft(draft.id)).rejects.toBeInstanceOf(RepositoryConflictError);
+  });
+
+  test('returns an existing bank draft when sourceFingerprint is unchanged', async () => {
+    const { draft: first, input } = await createBankDraftFixture();
+    const nextRun = await createImportRun(input.source);
+
+    const repeated = await upsertBankRewardDraft({
+      ...input,
+      importRunId: nextRun.id,
+      sourceContent: 'updated source content',
+      suggestions: {
+        merchantNames: ['Example Mart Updated'],
+        issuerNames: ['Taishin Bank'],
+        cardNames: ['Infinite Card'],
+        networkNames: ['VISA']
+      }
+    });
+
+    expect(repeated).toMatchObject({
+      id: first.id,
+      sourceFingerprint: input.sourceFingerprint,
+      sourceContent: 'updated source content',
+      status: 'pending_review',
+      suggestions: {
+        merchantNames: ['Example Mart Updated'],
+        issuerNames: ['Taishin Bank'],
+        cardNames: ['Infinite Card'],
+        networkNames: ['VISA']
+      }
+    });
+  });
+
+  test('creates one pending bank change per new source version and supersedes only prior pending version', async () => {
+    const merchant = await createMerchant('Versioned Merchant');
+    const visa = await createPaymentMethod({ name: 'Versioned VISA', type: 'credit_card' });
+    const issuer = await prisma.issuer.create({ data: { name: 'Versioned Issuer', normalizedName: 'versioned issuer' } });
+    const card = await prisma.card.create({
+      data: {
+        name: 'Versioned Card',
+        kind: 'credit',
+        issuerId: issuer.id,
+        networks: { create: [{ networkId: visa.id }] }
+      }
+    });
+    const { draft: first, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:versioned',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:versioned:v1'
+    });
+
+    await updatePromotionDraft(first.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.05,
+      amountThreshold: 0,
+      validityStart: new Date('2026-10-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-10-31T23:59:59.000Z')
+    });
+
+    const v2 = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:versioned:v2',
+      sourceContent: 'v2 content',
+      suggestions: {
+        merchantNames: ['Versioned Merchant'],
+        issuerNames: ['Versioned Issuer'],
+        cardNames: ['Versioned Card'],
+        networkNames: ['Versioned VISA']
+      }
+    });
+
+    const repeatedV2 = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:versioned:v2',
+      sourceContent: 'v2 content refreshed',
+      suggestions: {
+        merchantNames: ['Versioned Merchant 2'],
+        issuerNames: ['Versioned Issuer'],
+        cardNames: ['Versioned Card'],
+        networkNames: ['Versioned VISA']
+      }
+    });
+
+    const all = await prisma.promotionDraft.findMany({
+      where: { source: input.source, sourceIdentity: input.sourceIdentity },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        status: true,
+        supersedesDraftId: true,
+        sourceVersion: true,
+        cashbackRate: true,
+        amountThreshold: true,
+        validityStart: true,
+        validityEnd: true,
+        extractionSuggestions: true
+      }
+    });
+
+    expect(all).toHaveLength(2);
+    expect(all[0]).toMatchObject({
+      id: first.id,
+      status: 'superseded',
+      sourceVersion: 'v1',
+      supersedesDraftId: null
+    });
+    expect(Number(all[0].cashbackRate)).toBe(0.05);
+    expect(all[0].amountThreshold).toBe(0);
+    expect(all[0].validityStart).toEqual(new Date('2026-10-01T00:00:00.000Z'));
+    expect(all[0].validityEnd).toEqual(new Date('2026-10-31T23:59:59.000Z'));
+
+    expect(v2).toMatchObject({
+      status: 'pending_review',
+      supersedesDraftId: first.id,
+      sourceVersion: 'v2',
+      suggestions: {
+        merchantNames: ['Versioned Merchant'],
+        issuerNames: ['Versioned Issuer'],
+        cardNames: ['Versioned Card'],
+        networkNames: ['Versioned VISA']
+      }
+    });
+    expect(repeatedV2.id).toBe(v2.id);
+    expect(repeatedV2.sourceContent).toBe('v2 content refreshed');
+    expect(repeatedV2.suggestions?.merchantNames).toEqual(['Versioned Merchant 2']);
+  });
+
+  test('keeps rejected bank versions rejected while creating a new pending change version', async () => {
+    const { draft, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:rejected',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:rejected:v1'
+    });
+    await rejectPromotionDraft(draft.id, 'Rejected v1');
+
+    const changed = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:rejected:v2'
+    });
+
+    const previous = await prisma.promotionDraft.findUniqueOrThrow({
+      where: { id: draft.id },
+      select: { status: true, rejectionReason: true }
+    });
+    expect(previous).toMatchObject({ status: 'rejected', rejectionReason: 'Rejected v1' });
+    expect(changed).toMatchObject({
+      status: 'pending_review',
+      supersedesDraftId: draft.id,
+      sourceVersion: 'v2'
+    });
+  });
+
+  test('keeps published bank promotions active until the changed version is published', async () => {
+    const merchant = await createMerchant('Published Versioned Merchant');
+    const visa = await createPaymentMethod({ name: 'Published Versioned VISA', type: 'credit_card' });
+    const issuer = await prisma.issuer.create({
+      data: { name: 'Published Versioned Issuer', normalizedName: 'published versioned issuer' }
+    });
+    const card = await prisma.card.create({
+      data: {
+        name: 'Published Versioned Card',
+        kind: 'credit',
+        issuerId: issuer.id,
+        networks: { create: [{ networkId: visa.id }] }
+      }
+    });
+    const { draft, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:published',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:published:v1'
+    });
+
+    await updatePromotionDraft(draft.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.03,
+      amountThreshold: 100,
+      validityStart: new Date('2026-10-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-10-31T23:59:59.000Z')
+    });
+
+    const publishedV1 = await publishPromotionDraft(draft.id);
+    const changedV2 = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:published:v2'
+    });
+
+    await expect(
+      prisma.promotion.findUniqueOrThrow({
+        where: { id: publishedV1.promotion.id },
+        select: { active: true }
+      })
+    ).resolves.toMatchObject({ active: true });
+
+    await updatePromotionDraft(changedV2.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.04,
+      amountThreshold: 100,
+      validityStart: new Date('2026-11-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-11-30T23:59:59.000Z')
+    });
+    const publishedV2 = await publishPromotionDraft(changedV2.id);
+
+    await expect(
+      prisma.promotion.findUniqueOrThrow({
+        where: { id: publishedV1.promotion.id },
+        select: { active: true }
+      })
+    ).resolves.toMatchObject({ active: false });
+    expect(publishedV2.promotion).toMatchObject({ sourceDraftId: changedV2.id });
+  });
+
+  test('rejects publishing bank drafts without card or issuer scope and with invalid card-network relationships', async () => {
+    const merchant = await createMerchant('Validation Merchant');
+    const visa = await createPaymentMethod({ name: 'Validation VISA', type: 'credit_card' });
+    const mastercard = await createPaymentMethod({ name: 'Validation Mastercard', type: 'credit_card' });
+    const issuerA = await prisma.issuer.create({ data: { name: 'Validation Issuer A', normalizedName: 'validation issuer a' } });
+    const issuerB = await prisma.issuer.create({ data: { name: 'Validation Issuer B', normalizedName: 'validation issuer b' } });
+    const issuerBCard = await prisma.card.create({
+      data: {
+        name: 'Validation Issuer B Card',
+        kind: 'credit',
+        issuerId: issuerB.id,
+        networks: { create: [{ networkId: mastercard.id }] }
+      }
+    });
+    const issuerACard = await prisma.card.create({
+      data: {
+        name: 'Validation Issuer A Card',
+        kind: 'credit',
+        issuerId: issuerA.id,
+        networks: { create: [{ networkId: mastercard.id }] }
+      }
+    });
+
+    const withoutScope = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:without-scope',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:without-scope:v1'
+    });
+    await updatePromotionDraft(withoutScope.draft.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      cashbackRate: 0.01,
+      amountThreshold: 0,
+      validityStart: new Date('2026-12-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-12-31T23:59:59.000Z')
+    });
+    await expect(publishPromotionDraft(withoutScope.draft.id)).rejects.toBeInstanceOf(RepositoryValidationError);
+
+    const mismatchedIssuer = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:mismatched-issuer',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:mismatched-issuer:v1'
+    });
+    await updatePromotionDraft(mismatchedIssuer.draft.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [mastercard.id],
+      issuerIds: [issuerA.id],
+      cardIds: [issuerBCard.id],
+      cashbackRate: 0.02,
+      amountThreshold: 0,
+      validityStart: new Date('2026-12-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-12-31T23:59:59.000Z')
+    });
+    await expect(publishPromotionDraft(mismatchedIssuer.draft.id)).rejects.toBeInstanceOf(RepositoryValidationError);
+
+    const mismatchedNetwork = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:mismatched-network',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:mismatched-network:v1'
+    });
+    await updatePromotionDraft(mismatchedNetwork.draft.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuerA.id],
+      cardIds: [issuerACard.id],
+      cashbackRate: 0.02,
+      amountThreshold: 0,
+      validityStart: new Date('2026-12-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-12-31T23:59:59.000Z')
+    });
+    await expect(publishPromotionDraft(mismatchedNetwork.draft.id)).rejects.toBeInstanceOf(RepositoryValidationError);
   });
 });
