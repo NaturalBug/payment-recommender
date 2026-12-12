@@ -755,7 +755,7 @@ function renderPromotionDrafts() {
     const supersededByDraftId = draft.supersededByDraftId ?? null;
 
     return `
-      <article class="promotion-draft-card" data-draft-id="${draft.id}">
+      <article class="promotion-draft-card" id="draft-${escapeHtml(draft.id)}" data-draft-id="${draft.id}">
         <div class="promotion-draft-header">
           <div>
             <p class="eyebrow">Imported promotion</p>
