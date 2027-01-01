@@ -85,6 +85,24 @@ describe('bank merchant reward importers', () => {
       expect(result.warnings).toEqual([]);
       expect(result.candidates).toHaveLength(2);
       expect(result.candidates.map((candidate) => candidate.sourceUrl)).toEqual(expectedUrls);
+      expect(new Set(result.candidates.map((candidate) => candidate.sourceUrl)).size).toBe(2);
+      expect(new Set(result.candidates.map((candidate) => candidate.sourceIdentity)).size).toBe(2);
+
+      const changedTitlePages = {
+        ...pages,
+        [expectedUrls[0]]: pages[expectedUrls[0]].replace(
+          /(<(?:h1|h2)\b[^>]*class=(['"]).*?(?:content-title|detail-title).*?\2[^>]*>)[\s\S]*?(<\/(?:h1|h2)>)/i,
+          '$1title changed$3'
+        )
+      };
+      const changedTitleResult = await adapter(pageMap(changedTitlePages)).import();
+      const originalCandidate = result.candidates.find((candidate) => candidate.sourceUrl === expectedUrls[0]);
+      const changedTitleCandidate = changedTitleResult.candidates.find(
+        (candidate) => candidate.sourceUrl === expectedUrls[0]
+      );
+
+      expect(changedTitleCandidate?.sourceIdentity).toBe(originalCandidate?.sourceIdentity);
+      expect(changedTitleCandidate?.sourceUrl).toBe(expectedUrls[0]);
 
       const target = result.candidates.find((candidate) => candidate.sourceUrl === expectedUrls[1]);
       expect(target).toBeDefined();
