@@ -161,6 +161,24 @@ function isBankRewardSource(source: string): source is BankRewardImportSource {
   return bankRewardSources.includes(source as BankRewardImportSource);
 }
 
+async function findLatestBankRewardVersion(
+  client: Prisma.TransactionClient | typeof prisma,
+  input: Pick<BankRewardDraftInput, 'source' | 'sourceIdentity'>
+): Promise<PromotionDraftRow | null> {
+  return client.promotionDraft.findFirst({
+    where: {
+      source: input.source,
+      sourceIdentity: input.sourceIdentity
+    },
+    orderBy: [{ fetchedAt: 'desc' }, { id: 'desc' }],
+    select: promotionDraftSelect
+  });
+}
+
+function createReversionFingerprint(input: BankRewardDraftInput, latestVersionId: number): string {
+  return `${input.sourceFingerprint}:reversion:${latestVersionId}`;
+}
+
 function toSuggestions(value: string | null): PromotionDraftSuggestions | null {
   if (!value) {
     return null;
@@ -339,6 +357,28 @@ async function validateBankDraftPublication(
     if (coveredCardIds.size !== cardIds.length) {
       throw new RepositoryValidationError('selected cards must support at least one selected network');
     }
+  }
+}
+
+async function ensureBankDraftIsLineageTip(
+  transaction: Prisma.TransactionClient,
+  draft: PromotionDraftRow
+): Promise<void> {
+  if (!isBankRewardSource(draft.source) || draft.sourceIdentity === null) {
+    return;
+  }
+
+  const successor = await transaction.promotionDraft.findFirst({
+    where: {
+      source: draft.source,
+      sourceIdentity: draft.sourceIdentity,
+      supersedesDraftId: draft.id
+    },
+    select: { id: true }
+  });
+
+  if (successor) {
+    throw new RepositoryConflictError('promotion draft is stale; a newer lineage version exists');
   }
 }
 
@@ -837,41 +877,90 @@ export async function upsertBankRewardDraft(input: BankRewardDraftInput): Promis
   });
 
   if (existingDraft) {
-    if (existingDraft.status !== 'pending_review') {
-      return toPromotionDraftRecord(existingDraft);
+    const latestVersion = await findLatestBankRewardVersion(prisma, input);
+    if (
+      latestVersion &&
+      latestVersion.id !== existingDraft.id &&
+      latestVersion.sourceVersion === input.sourceVersion
+    ) {
+      if (latestVersion.status === 'pending_review') {
+        const updatedDraft = await writePendingDraft(
+          latestVersion.id,
+          toBankRewardDraftUpdateData(input, latestVersion)
+        );
+        if (updatedDraft.kind === 'missing') {
+          throw new RepositoryValidationError('promotion draft not found');
+        }
+        return toPromotionDraftRecord(updatedDraft.draft);
+      }
+
+      return toPromotionDraftRecord(latestVersion);
     }
 
-    try {
-      const updatedDraft = await writePendingDraft(
-        existingDraft.id,
-        toBankRewardDraftUpdateData(input, existingDraft)
-      );
-      if (updatedDraft.kind === 'missing') {
-        throw new RepositoryValidationError('promotion draft not found');
+    if (
+      !latestVersion ||
+      latestVersion.id === existingDraft.id ||
+      latestVersion.sourceVersion === input.sourceVersion
+    ) {
+      if (existingDraft.status !== 'pending_review') {
+        return toPromotionDraftRecord(existingDraft);
       }
-      return toPromotionDraftRecord(updatedDraft.draft);
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
-        throw new RepositoryValidationError('import run is invalid');
+
+      try {
+        const updatedDraft = await writePendingDraft(
+          existingDraft.id,
+          toBankRewardDraftUpdateData(input, existingDraft)
+        );
+        if (updatedDraft.kind === 'missing') {
+          throw new RepositoryValidationError('promotion draft not found');
+        }
+        return toPromotionDraftRecord(updatedDraft.draft);
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+          throw new RepositoryValidationError('import run is invalid');
+        }
+        throw error;
       }
-      throw error;
     }
   }
 
   try {
     return await prisma.$transaction(async (transaction) => {
-      const latestVersion = await transaction.promotionDraft.findFirst({
-        where: {
-          source: input.source,
-          sourceIdentity: input.sourceIdentity
-        },
-        orderBy: [{ fetchedAt: 'desc' }, { id: 'desc' }],
+      const existingInTransaction = await transaction.promotionDraft.findUnique({
+        where: { sourceFingerprint: input.sourceFingerprint },
         select: promotionDraftSelect
       });
+      const latestVersion = await findLatestBankRewardVersion(transaction, input);
+      if (
+        existingInTransaction &&
+        latestVersion &&
+        latestVersion.id !== existingInTransaction.id &&
+        latestVersion?.sourceVersion === input.sourceVersion
+      ) {
+        return toPromotionDraftRecord(latestVersion);
+      }
+      if (
+        existingInTransaction &&
+        (!latestVersion || latestVersion.id === existingInTransaction.id)
+      ) {
+        return toPromotionDraftRecord(existingInTransaction);
+      }
+      const isReversion =
+        latestVersion !== null &&
+        (
+          latestVersion.sourceVersion === input.sourceVersion ||
+          (existingInTransaction !== null && latestVersion.id !== existingInTransaction.id)
+        );
+      const sourceFingerprint = isReversion
+        ? createReversionFingerprint(input, latestVersion.id)
+        : input.sourceFingerprint;
 
       const created = await transaction.promotionDraft.create({
         data: {
-          ...toBankRewardDraftCreateData(input),
+          ...toBankRewardDraftCreateData({
+            ...input,
+            sourceFingerprint
+          }),
           supersedesDraftId: latestVersion?.id ?? null
         },
         select: promotionDraftSelect
@@ -896,6 +985,14 @@ export async function upsertBankRewardDraft(input: BankRewardDraftInput): Promis
         where: { sourceFingerprint: input.sourceFingerprint },
         select: promotionDraftSelect
       });
+      const latestVersion = await findLatestBankRewardVersion(prisma, input);
+      if (
+        latestVersion &&
+        latestVersion.sourceVersion === input.sourceVersion &&
+        latestVersion.id !== duplicate?.id
+      ) {
+        return toPromotionDraftRecord(latestVersion);
+      }
       if (!duplicate) {
         throw error;
       }
@@ -1040,6 +1137,7 @@ export async function publishPromotionDraft(id: number): Promise<PublishedDraftR
       }
 
       ensureDraftIsEditable(draft);
+      await ensureBankDraftIsLineageTip(transaction, draft);
       validateReviewedPromotion(draft);
       await validateBankDraftPublication(transaction, draft);
       const originMerchantIds = draft.originMerchants.map(({ merchantId }) => merchantId);

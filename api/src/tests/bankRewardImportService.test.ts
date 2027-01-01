@@ -1,6 +1,7 @@
 import prisma from '../lib/prisma';
 import { listImportRuns, listPromotionDrafts } from '../repositories/promotionImportRepository';
 import type { BankRewardCandidate, BankRewardSourceAdapter } from '../importers/bankRewardTypes';
+import { createTaishinRewardImporter } from '../importers/taishinRewardImporter';
 import { runBankRewardImport } from '../services/bankRewardImportService';
 
 function createCandidate(overrides: Partial<BankRewardCandidate> = {}): BankRewardCandidate {
@@ -215,5 +216,29 @@ describe('bank reward import service', () => {
     ]);
     await expect(listPromotionDrafts()).resolves.toEqual([]);
     await expect(prisma.promotion.count()).resolves.toBe(0);
+  });
+
+  test('retains all-detail warning URLs in the failed run diagnostics', async () => {
+    const listUrl = 'https://mkp.taishinbank.com.tw/tscccms/promotion/offerList/A';
+    const detailUrl = 'https://mkpcard.taishinbank.com.tw/tscccms/promotion/detail/WM_20260903141803056';
+    const adapter = createTaishinRewardImporter(async (url) => {
+      if (url === listUrl) {
+        return '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>';
+      }
+      if (url === detailUrl) {
+        return '<h1 class="content-title">活動標題</h1>';
+      }
+      throw new Error(`unexpected URL ${url}`);
+    });
+
+    await expect(runBankRewardImport(adapter)).rejects.toThrow(detailUrl);
+
+    await expect(listImportRuns()).resolves.toEqual([
+      expect.objectContaining({
+        source: 'bank-taishin',
+        status: 'failed',
+        errorMessage: expect.stringContaining(detailUrl)
+      })
+    ]);
   });
 });

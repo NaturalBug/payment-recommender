@@ -139,6 +139,69 @@ describe('bank merchant reward importers', () => {
     await expect(adapter.import()).rejects.toThrow('unrecognized list layout for fubon');
   });
 
+  test('does not create a Taishin candidate from a title-only detail page', async () => {
+    const adapter = createTaishinRewardImporter(
+      pageMap({
+        [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+        [taishinDetailUrl]: `
+          <h1 class="content-title">昇恆昌免稅店活動</h1>
+        `
+      })
+    );
+
+    await expect(adapter.import()).rejects.toThrow(
+      `failed to parse detail page: ${taishinDetailUrl} (unrecognized detail layout)`
+    );
+  });
+
+  test('does not create a Fubon candidate from a title-only detail page', async () => {
+    const adapter = createFubonRewardImporter(
+      pageMap({
+        [fubonListUrl]: '<a class="discount-link" href="/promotion/Detail?sn=C000331">offer</a>',
+        [fubonDetailUrl]: `
+          <h2 class="detail-title">易遊網活動</h2>
+        `
+      })
+    );
+
+    await expect(adapter.import()).rejects.toThrow(
+      `failed to parse detail page: ${fubonDetailUrl} (unrecognized detail layout)`
+    );
+  });
+
+  test.each([
+    {
+      bank: 'taishin',
+      listUrl: taishinListUrl,
+      detailUrl: taishinDetailUrl,
+      adapter: createTaishinRewardImporter,
+      detailHtml: '<h1 class="content-title">活動標題</h1>'
+    },
+    {
+      bank: 'fubon',
+      listUrl: fubonListUrl,
+      detailUrl: fubonDetailUrl,
+      adapter: createFubonRewardImporter,
+      detailHtml: '<h2 class="detail-title">活動標題</h2>'
+    }
+  ])('preserves detail URL diagnostics when every $bank detail layout is unrecognized', async ({
+    listUrl,
+    detailUrl,
+    adapter,
+    detailHtml
+  }) => {
+    const importer = adapter(
+      pageMap({
+        [listUrl]: listUrl === taishinListUrl
+          ? '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>'
+          : '<a class="discount-link" href="/promotion/Detail?sn=C000331">offer</a>',
+        [detailUrl]: detailHtml
+      })
+    );
+
+    await expect(importer.import()).rejects.toThrow(detailUrl);
+  });
+
   test('keeps other offers when one detail fetch fails and records a warning', async () => {
     const adapter = createFubonRewardImporter(
       pageMap({
@@ -196,6 +259,28 @@ describe('bank merchant reward importers', () => {
     expect(target?.suggestions.cardNames).toEqual([]);
     expect(target?.suggestions.issuerNames).toEqual(['台北富邦銀行']);
     expect(target?.suggestions.networkNames).toEqual([]);
+  });
+
+  test('keeps source identity stable when a detail title changes', async () => {
+    const createResult = (detailHtml: string) =>
+      createTaishinRewardImporter(
+        pageMap({
+          [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+          [taishinDetailUrl]: detailHtml
+        })
+      ).import();
+
+    const baseline = (await createResult(taishinOffer)).candidates[0];
+    const renamed = (await createResult(
+      taishinOffer.replace(
+        '昇恆昌免稅店刷聯名卡，滿額贈20吋雙開式行李箱、刷卡金2千元',
+        '昇恆昌免稅店活動標題更新'
+      )
+    )).candidates[0];
+
+    expect(renamed.sourceIdentity).toBe(baseline.sourceIdentity);
+    expect(renamed.sourceVersion).not.toBe(baseline.sourceVersion);
+    expect(renamed.sourceFingerprint).not.toBe(baseline.sourceFingerprint);
   });
 
   test('keeps source version stable for whitespace-only changes but changes it for material updates', async () => {

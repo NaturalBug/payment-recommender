@@ -71,11 +71,17 @@ function parseFubonDetail(html: string): { title: string; content: string } | nu
   const content = html.match(/<div\b[^>]*class=(['"]).*?detail-content.*?\1[^>]*>([\s\S]*?)<\/div>/i);
   const notice = html.match(/<div\b[^>]*class=(['"]).*?notice-content.*?\1[^>]*>([\s\S]*?)<\/div>/i);
 
-  const sourceContent = normalizeHtmlText(
-    [title, discount ? normalizeHtmlText(discount[2]) : '', date ? normalizeHtmlText(date[2]) : '', content ? normalizeHtmlText(content[2]) : '', notice ? normalizeHtmlText(notice[2]) : '']
-      .filter(Boolean)
-      .join('\n')
-  );
+  const detailMarkers = [
+    discount ? normalizeHtmlText(discount[2]) : '',
+    date ? normalizeHtmlText(date[2]) : '',
+    content ? normalizeHtmlText(content[2]) : '',
+    notice ? normalizeHtmlText(notice[2]) : ''
+  ].filter(Boolean);
+  if (detailMarkers.length === 0) {
+    return null;
+  }
+
+  const sourceContent = normalizeHtmlText([title, ...detailMarkers].join('\n'));
 
   return { title, content: sourceContent };
 }
@@ -113,7 +119,7 @@ export function createFubonRewardImporter(fetchPage: FetchPage = fetchOfficialPa
         }
 
         const parsedValidity = parseDateRange(parsedDetail.content);
-        const sourceIdentity = createSourceIdentity('bank-fubon', detailPageUrl, parsedDetail.title);
+        const sourceIdentity = createSourceIdentity('bank-fubon', detailPageUrl);
         const sourceVersion = createSourceVersion(parsedDetail.content, parsedValidity);
 
         candidates.push({
@@ -141,7 +147,8 @@ export function createFubonRewardImporter(fetchPage: FetchPage = fetchOfficialPa
       }
 
       if (candidates.length === 0) {
-        throw new Error('no reward details could be read from official fubon pages');
+        const diagnostics = warnings.length > 0 ? `\n${warnings.join('\n')}` : '';
+        throw new Error(`no reward details could be read from official fubon pages${diagnostics}`);
       }
 
       return { candidates, warnings };

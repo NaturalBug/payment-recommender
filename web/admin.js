@@ -768,8 +768,8 @@ function renderPromotionDrafts() {
           <div><dt>Fetched</dt><dd>${escapeHtml(new Date(draft.fetchedAt).toLocaleString())}</dd></div>
           <div><dt>Source identity</dt><dd>${escapeHtml(sourceIdentity)}</dd></div>
           <div><dt>Source version</dt><dd>${escapeHtml(sourceVersion)}</dd></div>
-          <div><dt>Supersedes draft</dt><dd>${supersedesDraftId ? `<a href="#draft-${escapeHtml(supersedesDraftId)}">#${escapeHtml(supersedesDraftId)}</a>` : '—'}</dd></div>
-          <div><dt>Superseded by draft</dt><dd>${supersededByDraftId ? `<a href="#draft-${escapeHtml(supersededByDraftId)}">#${escapeHtml(supersededByDraftId)}</a>` : '—'}</dd></div>
+          <div><dt>Supersedes draft</dt><dd>${supersedesDraftId ? `<a href="#draft-${escapeHtml(supersedesDraftId)}" data-lineage-draft-id="${escapeHtml(supersedesDraftId)}">#${escapeHtml(supersedesDraftId)}</a>` : '—'}</dd></div>
+          <div><dt>Superseded by draft</dt><dd>${supersededByDraftId ? `<a href="#draft-${escapeHtml(supersededByDraftId)}" data-lineage-draft-id="${escapeHtml(supersededByDraftId)}">#${escapeHtml(supersededByDraftId)}</a>` : '—'}</dd></div>
           <div class="promotion-draft-meta-wide"><dt>Source URL</dt><dd>${sourceUrlMarkup}</dd></div>
         </dl>
         <div class="promotion-draft-suggestions">
@@ -838,6 +838,31 @@ function renderPromotionDrafts() {
     `;
   }).join('');
   promotionDraftsContainer.querySelectorAll('.promotion-draft-form').forEach(updatePromotionScopeControls);
+}
+
+async function navigateToPromotionDraft(draftId) {
+  const currentStatus = promotionDraftStatusFilter.value;
+  const draftsByStatus = { [currentStatus]: promotionDrafts };
+  let targetStatus = window.adminLineageState.findPromotionDraftStatus(draftId, draftsByStatus);
+
+  if (!targetStatus) {
+    for (const status of ['pending_review', 'published', 'rejected', 'superseded']) {
+      if (!draftsByStatus[status]) {
+        draftsByStatus[status] = await fetchPromotionDrafts(status);
+      }
+    }
+    targetStatus = window.adminLineageState.findPromotionDraftStatus(draftId, draftsByStatus);
+  }
+
+  if (!targetStatus) {
+    throw new Error(`Promotion draft #${draftId} was not found.`);
+  }
+
+  promotionDraftStatusFilter.value = targetStatus;
+  promotionDrafts = draftsByStatus[targetStatus];
+  renderPromotionDrafts();
+  const target = document.getElementById(`draft-${draftId}`);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function updatePromotionScopeControls(form) {
@@ -1743,6 +1768,17 @@ bankRewardImportTrigger.addEventListener('click', async () => {
 });
 
 promotionDraftsContainer.addEventListener('click', async (event) => {
+  const lineageLink = event.target.closest('a[data-lineage-draft-id]');
+  if (lineageLink) {
+    event.preventDefault();
+    try {
+      await navigateToPromotionDraft(lineageLink.dataset.lineageDraftId);
+    } catch (error) {
+      setCatalogStatus(error.message, true);
+    }
+    return;
+  }
+
   const button = event.target.closest('button[data-action]');
   if (!button) {
     return;

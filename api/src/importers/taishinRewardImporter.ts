@@ -66,6 +66,10 @@ function parseTaishinDetail(html: string): { title: string; content: string } | 
     .map(([, , section]) => normalizeHtmlText(section))
     .filter(Boolean);
 
+  if (rows.length === 0) {
+    return null;
+  }
+
   const content = normalizeHtmlText(`${title}\n${rows.join('\n')}`);
   return { title, content };
 }
@@ -103,7 +107,7 @@ export function createTaishinRewardImporter(fetchPage: FetchPage = fetchOfficial
         }
 
         const parsedValidity = parseDateRange(parsedDetail.content);
-        const sourceIdentity = createSourceIdentity('bank-taishin', detailPageUrl, parsedDetail.title);
+        const sourceIdentity = createSourceIdentity('bank-taishin', detailPageUrl);
         const sourceVersion = createSourceVersion(parsedDetail.content, parsedValidity);
 
         candidates.push({
@@ -131,7 +135,8 @@ export function createTaishinRewardImporter(fetchPage: FetchPage = fetchOfficial
       }
 
       if (candidates.length === 0) {
-        throw new Error('no reward details could be read from official taishin pages');
+        const diagnostics = warnings.length > 0 ? `\n${warnings.join('\n')}` : '';
+        throw new Error(`no reward details could be read from official taishin pages${diagnostics}`);
       }
 
       return { candidates, warnings };

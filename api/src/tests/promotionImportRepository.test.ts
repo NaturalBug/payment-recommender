@@ -1270,6 +1270,143 @@ describe('promotion import repository', () => {
     ]);
   });
 
+  test('creates an idempotent review draft when a published source reverts to an older version', async () => {
+    const merchant = await createMerchant('Reversion Merchant');
+    const visa = await createPaymentMethod({ name: 'Reversion VISA', type: 'credit_card' });
+    const issuer = await prisma.issuer.create({
+      data: { name: 'Reversion Issuer', normalizedName: 'reversion issuer' }
+    });
+    const card = await prisma.card.create({
+      data: {
+        name: 'Reversion Card',
+        kind: 'credit',
+        issuerId: issuer.id,
+        networks: { create: [{ networkId: visa.id }] }
+      }
+    });
+    const review = (draftId: number, cashbackRate: number) =>
+      updatePromotionDraft(draftId, {
+        originType: 'merchant',
+        originMerchantIds: [merchant.id],
+        eligibilityType: 'merchant_wide',
+        paymentMethodIds: [visa.id],
+        issuerIds: [issuer.id],
+        cardIds: [card.id],
+        cashbackRate,
+        amountThreshold: 100,
+        validityStart: new Date('2026-10-01T00:00:00.000Z'),
+        validityEnd: new Date('2026-10-31T23:59:59.000Z')
+      });
+
+    const { draft: versionA, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:reversion',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:reversion:v1',
+      fetchedAt: new Date('2026-10-01T00:00:00.000Z')
+    });
+    await review(versionA.id, 0.03);
+    await publishPromotionDraft(versionA.id);
+
+    const versionB = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:reversion:v2',
+      sourceContent: 'changed source content',
+      fetchedAt: new Date('2026-10-02T00:00:00.000Z')
+    });
+    await review(versionB.id, 0.05);
+    await publishPromotionDraft(versionB.id);
+
+    const reversionRun = await createImportRun('bank-taishin');
+    const reversion = await upsertBankRewardDraft({
+      ...input,
+      importRunId: reversionRun.id,
+      fetchedAt: new Date('2026-10-03T00:00:00.000Z')
+    });
+
+    expect(reversion).toMatchObject({
+      status: 'pending_review',
+      sourceIdentity: input.sourceIdentity,
+      sourceVersion: 'v1',
+      supersedesDraftId: versionB.id
+    });
+    expect(reversion.sourceFingerprint).not.toBe(input.sourceFingerprint);
+
+    const repeatedRun = await createImportRun('bank-taishin');
+    const repeated = await upsertBankRewardDraft({
+      ...input,
+      importRunId: repeatedRun.id,
+      fetchedAt: new Date('2026-10-04T00:00:00.000Z')
+    });
+
+    expect(repeated.id).toBe(reversion.id);
+    await expect(
+      prisma.promotionDraft.count({
+        where: { source: input.source, sourceIdentity: input.sourceIdentity }
+      })
+    ).resolves.toBe(3);
+    await expect(
+      prisma.promotionDraft.findMany({
+        where: { source: input.source, sourceIdentity: input.sourceIdentity },
+        orderBy: { id: 'asc' },
+        select: { id: true, status: true, sourceVersion: true }
+      })
+    ).resolves.toEqual([
+      { id: versionA.id, status: 'published', sourceVersion: 'v1' },
+      { id: versionB.id, status: 'published', sourceVersion: 'v2' },
+      { id: reversion.id, status: 'pending_review', sourceVersion: 'v1' }
+    ]);
+  });
+
+  test('prevents publishing a reopened rejected ancestor after a successor exists', async () => {
+    const merchant = await createMerchant('Stale Ancestor Merchant');
+    const visa = await createPaymentMethod({ name: 'Stale Ancestor VISA', type: 'credit_card' });
+    const issuer = await prisma.issuer.create({
+      data: { name: 'Stale Ancestor Issuer', normalizedName: 'stale ancestor issuer' }
+    });
+    const card = await prisma.card.create({
+      data: {
+        name: 'Stale Ancestor Card',
+        kind: 'credit',
+        issuerId: issuer.id,
+        networks: { create: [{ networkId: visa.id }] }
+      }
+    });
+    const { draft: ancestor, input } = await createBankDraftFixture({
+      sourceIdentity: 'bank-taishin:merchant:stale-ancestor',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:stale-ancestor:v1'
+    });
+    await rejectPromotionDraft(ancestor.id, 'Review rejected');
+
+    const successor = await upsertBankRewardDraft({
+      ...input,
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:stale-ancestor:v2',
+      fetchedAt: new Date('2026-10-02T00:00:00.000Z')
+    });
+    expect(successor.supersedesDraftId).toBe(ancestor.id);
+
+    await reopenPromotionDraft(ancestor.id);
+    await updatePromotionDraft(ancestor.id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.04,
+      amountThreshold: 100,
+      validityStart: new Date('2026-10-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-10-31T23:59:59.000Z')
+    });
+
+    await expect(publishPromotionDraft(ancestor.id)).rejects.toMatchObject({
+      message: 'promotion draft is stale; a newer lineage version exists'
+    });
+    await expect(prisma.promotion.count()).resolves.toBe(0);
+  });
+
   test('rejects publishing bank drafts with outlet origins, without card or issuer scope, and with invalid card-network relationships', async () => {
     const merchant = await createMerchant('Validation Merchant');
     const visa = await createPaymentMethod({ name: 'Validation VISA', type: 'credit_card' });

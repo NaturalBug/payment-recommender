@@ -124,9 +124,8 @@ export function extractMerchantNames(text: string): string[] {
   return collectUnique(names);
 }
 
-export function createSourceIdentity(source: BankRewardImportSource, detailUrl: string, title: string): string {
-  const stableTitle = normalizeSemanticText(title).toLowerCase();
-  return `${source}:${detailUrl}#${stableTitle}`;
+export function createSourceIdentity(source: BankRewardImportSource, detailUrl: string): string {
+  return `${source}:${detailUrl}`;
 }
 
 export function createSourceVersion(content: string, parsedDateRange: DateRange): string {
