@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { getBankRewardSourceAdapter } from '../importers/bankRewards';
 import type { BankRewardSourceAdapter, FetchPage } from '../importers/bankRewardTypes';
+import { parseDateRange } from '../importers/bankRewardShared';
 import { createFubonRewardImporter } from '../importers/fubonRewardImporter';
 import { createTaishinRewardImporter } from '../importers/taishinRewardImporter';
 
@@ -44,6 +45,29 @@ describe('bank merchant reward importers', () => {
   const taishinOffer = loadFixture('taishin-offer.html');
   const fubonList = loadFixture('fubon-list.html');
   const fubonOffer = loadFixture('fubon-offer.html');
+
+  test.each([
+    '2026-02-30~2026-03-10',
+    '2026-02-01~2026-02-29',
+    '2026-00-01~2026-01-31',
+    '2026-01-01~2026-13-01',
+    '2026-01-00~2026-01-31',
+    '2026-12-01~2026-11-30'
+  ])('leaves invalid or reversed date range %s unresolved', (text) => {
+    expect(parseDateRange(text)).toEqual({
+      parsedValidityStart: null,
+      parsedValidityEnd: null
+    });
+  });
+
+  test.each([
+    ['2024/02/29~2024/02/29', '2024-02-29T00:00:00.000Z', '2024-02-29T23:59:59.999Z'],
+    ['0096/02/29~0096/03/01', '0096-02-29T00:00:00.000Z', '0096-03-01T23:59:59.999Z']
+  ])('preserves valid calendar range %s', (text, start, end) => {
+    const result = parseDateRange(text);
+    expect(result.parsedValidityStart?.toISOString()).toBe(start);
+    expect(result.parsedValidityEnd?.toISOString()).toBe(end);
+  });
 
   test('separates Taishin accordion offers by registration identifier and retains their own dates', async () => {
     const first = `

@@ -1,6 +1,7 @@
 import prisma from '../lib/prisma';
 import { listImportRuns, listPromotionDrafts } from '../repositories/promotionImportRepository';
 import type { BankRewardCandidate, BankRewardSourceAdapter } from '../importers/bankRewardTypes';
+import { createFubonRewardImporter } from '../importers/fubonRewardImporter';
 import { createTaishinRewardImporter } from '../importers/taishinRewardImporter';
 import { runBankRewardImport } from '../services/bankRewardImportService';
 
@@ -45,6 +46,30 @@ describe('bank reward import service', () => {
 
   afterAll(async () => {
     await prisma.$disconnect();
+  });
+
+  test('leaves invalid Fubon source dates unresolved in the saved review draft', async () => {
+    const importer = createFubonRewardImporter(async (url) => {
+      if (url === 'https://cardpromote.taipeifubon.com.tw/promotion/Type?category=C') {
+        return '<a class="discount-link" href="/promotion/Detail?sn=C123">offer</a>';
+      }
+      if (url === 'https://cardpromote.taipeifubon.com.tw/promotion/Detail?sn=C123') {
+        return '<h2 class="detail-title">活動</h2><div class="detail-date">2026/02/30~2026/03/10</div>';
+      }
+      throw new Error('unexpected URL');
+    });
+
+    await runBankRewardImport(importer);
+    const [draft] = await listPromotionDrafts();
+    expect(draft).toMatchObject({
+      status: 'pending_review',
+      parsedValidityStart: null,
+      parsedValidityEnd: null,
+      validityStart: null,
+      validityEnd: null,
+      validityStartReviewed: false,
+      validityEndReviewed: false
+    });
   });
 
   test('reimports independent Taishin offers without duplicates and supersedes a prior combined draft', async () => {

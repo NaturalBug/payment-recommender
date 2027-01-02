@@ -57,6 +57,23 @@ export function canonicalizeUrl(url: URL): string {
   return normalized.toString();
 }
 
+function validUtcDate(year: string, month: string, day: string): Date | null {
+  const numericYear = Number(year);
+  const numericMonth = Number(month);
+  const numericDay = Number(day);
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(numericYear, numericMonth - 1, numericDay);
+  if (
+    date.getUTCFullYear() !== numericYear ||
+    date.getUTCMonth() + 1 !== numericMonth ||
+    date.getUTCDate() !== numericDay
+  ) {
+    return null;
+  }
+  return date;
+}
+
 export function parseDateRange(text: string): DateRange {
   const datePattern =
     /(\d{4})[./-](\d{1,2})[./-](\d{1,2})\s*(?:至|到|~|-|－|—)\s*(\d{4})[./-](\d{1,2})[./-](\d{1,2})/;
@@ -67,10 +84,16 @@ export function parseDateRange(text: string): DateRange {
   }
 
   const [, startYear, startMonth, startDay, endYear, endMonth, endDay] = match;
+  const start = validUtcDate(startYear, startMonth, startDay);
+  const end = validUtcDate(endYear, endMonth, endDay);
+  if (!start || !end || start > end) {
+    return { parsedValidityStart: null, parsedValidityEnd: null };
+  }
+  end.setUTCHours(23, 59, 59, 999);
 
   return {
-    parsedValidityStart: new Date(Date.UTC(Number(startYear), Number(startMonth) - 1, Number(startDay))),
-    parsedValidityEnd: new Date(Date.UTC(Number(endYear), Number(endMonth) - 1, Number(endDay), 23, 59, 59, 999))
+    parsedValidityStart: start,
+    parsedValidityEnd: end
   };
 }
 
