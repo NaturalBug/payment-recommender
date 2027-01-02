@@ -755,7 +755,7 @@ function renderPromotionDrafts() {
     const supersededByDraftId = draft.supersededByDraftId ?? null;
 
     return `
-      <article class="promotion-draft-card" id="draft-${escapeHtml(draft.id)}" data-draft-id="${draft.id}">
+      <article class="promotion-draft-card" id="draft-${escapeHtml(draft.id)}" data-draft-id="${escapeHtml(draft.id)}">
         <div class="promotion-draft-header">
           <div>
             <p class="eyebrow">Imported promotion</p>
@@ -785,7 +785,7 @@ function renderPromotionDrafts() {
           <pre class="promotion-draft-source-content">${escapeHtml(draft.sourceContent)}</pre>
         </div>
         ${sourceUpdatedNotice}
-        <form class="promotion-draft-form" data-draft-id="${draft.id}" data-draft-status="${escapeHtml(draft.status)}">
+        <form class="promotion-draft-form" data-draft-id="${escapeHtml(draft.id)}" data-draft-status="${escapeHtml(draft.status)}">
           <div class="promotion-draft-grid">
             ${renderPromotionScopeOptions({ draft, disabled: readOnly })}
             <label>
