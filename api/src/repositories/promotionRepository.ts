@@ -56,6 +56,7 @@ export function toPromotionRecord(row: PromotionRow): PromotionRecord {
 
 export async function listPromotions(): Promise<PromotionRecord[]> {
   const rows = await prisma.promotion.findMany({
+    where: { active: true },
     orderBy: { id: 'asc' },
     select: promotionSelect
   });

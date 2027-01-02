@@ -66,13 +66,27 @@
                 <option value="pending_review" selected>Pending review</option>
                 <option value="published">Published</option>
                 <option value="rejected">Rejected</option>
+                <option value="superseded">Superseded</option>
               </select>
             </label>
           </div>
           <div class="promotion-import-runs">
             <div class="promotion-import-runs-heading">
-              <h3>Recent import runs</h3>
-              <p class="muted">Check the latest run status before reviewing or re-running source imports.</p>
+              <div>
+                <h3>Recent import runs</h3>
+                <p class="muted">Check the latest run status before reviewing or re-running source imports.</p>
+              </div>
+              <div class="promotion-import-trigger">
+                <label>
+                  Bank source
+                  <select id="bank-reward-import-bank" name="bankRewardImportBank">
+                    <option value="taishin">Taishin</option>
+                    <option value="fubon">Fubon</option>
+                    <option value="esun">E.SUN (unsupported)</option>
+                  </select>
+                </label>
+                <button id="bank-reward-import-trigger" class="secondary-button" type="button">Import offers</button>
+              </div>
             </div>
             <div id="import-runs" class="promotion-import-runs-list"></div>
           </div>
@@ -299,6 +313,7 @@
     </main>
 
     <script src="cardRulesState.js"></script>
+    <script src="adminLineageState.js"></script>
     <script src="admin.js"></script>
   </body>
 </html>

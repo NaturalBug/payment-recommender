@@ -5,15 +5,19 @@ import * as merchantRepository from '../repositories/merchantRepository';
 import * as paymentMethodRepository from '../repositories/paymentMethodRepository';
 import * as rewardRuleRepository from '../repositories/rewardRuleRepository';
 import {
+  completeImportRun,
   createImportRun,
   listPromotionDrafts,
   rejectPromotionDraft,
   updatePromotionDraft,
+  upsertBankRewardDraft,
   upsertPendingDraft
 } from '../repositories/promotionImportRepository';
 import type { ImportSource } from '../repositories/types';
 import { RepositoryConflictError } from '../repositories/errors';
 import { getRecommendations } from '../services/recommendationService';
+import * as bankRewardImporterRegistry from '../importers/bankRewards';
+import * as bankRewardImportService from '../services/bankRewardImportService';
 
 jest.setTimeout(15000);
 
@@ -772,6 +776,34 @@ describe('admin routes', () => {
     });
   }
 
+  async function createPendingBankDraft(overrides: Partial<Parameters<typeof upsertBankRewardDraft>[0]> = {}) {
+    const source = overrides.source ?? 'bank-taishin';
+    const run = await createImportRun(source);
+    return upsertBankRewardDraft({
+      importRunId: run.id,
+      source,
+      sourceFingerprint: overrides.sourceFingerprint ?? `${source}:merchant:example:v1`,
+      sourceIdentity: overrides.sourceIdentity ?? `${source}:merchant:example`,
+      sourceVersion: overrides.sourceVersion ?? 'v1',
+      sourceUrl: overrides.sourceUrl ?? 'https://official.example/bank/reward',
+      sourceTitle: overrides.sourceTitle ?? 'Bank reward',
+      sourceContent: overrides.sourceContent ?? 'up to 8% cashback',
+      fetchedAt: overrides.fetchedAt ?? new Date('2026-10-10T00:00:00.000Z'),
+      parsedBenefitType: overrides.parsedBenefitType ?? null,
+      parsedCashbackRate: overrides.parsedCashbackRate ?? null,
+      parsedFixedDiscountAmount: overrides.parsedFixedDiscountAmount ?? null,
+      parsedAmountThreshold: overrides.parsedAmountThreshold ?? null,
+      parsedValidityStart: overrides.parsedValidityStart ?? null,
+      parsedValidityEnd: overrides.parsedValidityEnd ?? null,
+      suggestions: overrides.suggestions ?? {
+        merchantNames: ['Example Mart'],
+        issuerNames: ['Taishin Bank'],
+        cardNames: ['Infinite Card'],
+        networkNames: ['VISA']
+      }
+    });
+  }
+
   test('requires admin API key to review promotion drafts', async () => {
     const response = await request(app).get('/api/admin/promotion-drafts');
 
@@ -847,6 +879,128 @@ describe('admin routes', () => {
         id: draft.importRunId,
         source: 'line-pay',
         status: 'running'
+      })
+    ]);
+  });
+
+  test('bank reward import route requires the admin API key', async () => {
+    const response = await request(app)
+      .post('/api/admin/bank-reward-imports')
+      .send({ bank: 'taishin' });
+
+    expect(response.status).toBe(401);
+  });
+
+  test('bank reward import route rejects unsupported banks', async () => {
+    const response = await request(app)
+      .post('/api/admin/bank-reward-imports')
+      .set('X-Admin-API-Key', 'test-admin-key')
+      .send({ bank: 'esun' });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      success: false,
+      message: expect.stringContaining('unsupported bank reward source: esun')
+    });
+  });
+
+  test('bank reward import route runs the selected adapter and returns the persisted run', async () => {
+    const adapter = { bank: 'taishin', source: 'bank-taishin', import: jest.fn() };
+    const runStartedAt = new Date('2026-12-01T10:00:00.000Z');
+    const runCompletedAt = new Date('2026-12-01T10:02:00.000Z');
+    const run = {
+      id: 501,
+      source: 'bank-taishin',
+      status: 'completed',
+      startedAt: runStartedAt,
+      completedAt: runCompletedAt,
+      errorMessage: null,
+      draftCount: 2
+    } as const;
+    const adapterSpy = jest
+      .spyOn(bankRewardImporterRegistry, 'getBankRewardSourceAdapter')
+      .mockReturnValue(adapter as never);
+    const runSpy = jest
+      .spyOn(bankRewardImportService, 'runBankRewardImport')
+      .mockResolvedValue(run);
+
+    const response = await request(app)
+      .post('/api/admin/bank-reward-imports')
+      .set('X-Admin-API-Key', 'test-admin-key')
+      .send({ bank: 'taishin' });
+
+    expect(adapterSpy).toHaveBeenCalledWith('taishin');
+    expect(runSpy).toHaveBeenCalledWith(adapter);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      success: true,
+      data: {
+        id: 501,
+        source: 'bank-taishin',
+        status: 'completed',
+        startedAt: runStartedAt.toISOString(),
+        completedAt: runCompletedAt.toISOString(),
+        errorMessage: null,
+        draftCount: 2
+      }
+    });
+  });
+
+  test('bank reward import draft payload includes suggestions, source version fields, and successor link', async () => {
+    const predecessor = await createPendingBankDraft({
+      sourceIdentity: 'bank-taishin:merchant:lineage',
+      sourceVersion: 'v1',
+      sourceFingerprint: 'bank-taishin:merchant:lineage:v1'
+    });
+    const successor = await createPendingBankDraft({
+      sourceIdentity: 'bank-taishin:merchant:lineage',
+      sourceVersion: 'v2',
+      sourceFingerprint: 'bank-taishin:merchant:lineage:v2'
+    });
+
+    const response = await request(app)
+      .get('/api/admin/promotion-drafts?status=superseded')
+      .set('X-Admin-API-Key', 'test-admin-key');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([
+      expect.objectContaining({
+        id: predecessor.id,
+        sourceIdentity: 'bank-taishin:merchant:lineage',
+        sourceVersion: 'v1',
+        suggestions: {
+          merchantNames: ['Example Mart'],
+          issuerNames: ['Taishin Bank'],
+          cardNames: ['Infinite Card'],
+          networkNames: ['VISA']
+        },
+        supersedesDraftId: null,
+        supersededByDraftId: successor.id
+      })
+    ]);
+  });
+
+  test('bank reward import run diagnostics preserve partial status and warning detail URLs', async () => {
+    const run = await createImportRun('bank-fubon');
+    await completeImportRun(
+      run.id,
+      1,
+      'partial',
+      'failed to fetch detail page: https://official.example/reward/2 (404 Not Found)'
+    );
+
+    const response = await request(app)
+      .get('/api/admin/import-runs')
+      .set('X-Admin-API-Key', 'test-admin-key');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([
+      expect.objectContaining({
+        id: run.id,
+        source: 'bank-fubon',
+        status: 'partial',
+        draftCount: 1,
+        errorMessage: 'failed to fetch detail page: https://official.example/reward/2 (404 Not Found)'
       })
     ]);
   });

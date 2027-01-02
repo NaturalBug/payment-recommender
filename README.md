@@ -131,6 +131,39 @@ A bank whose pages cannot be read (scripts or access blocks) fails the run
 explicitly; the importer does not bypass access controls. First Bank and Far
 Eastern International Bank are not supported yet for that reason.
 
+### Bank merchant reward import (manual review required)
+
+Run the importer one bank at a time:
+
+```bash
+cd api
+npm run import:bank-rewards -- --bank taishin
+npm run import:bank-rewards -- --bank fubon
+npm run import:bank-rewards -- --bank esun
+```
+
+Current source coverage in this phase:
+
+- Supported official merchant-offer pages:
+  - Taishin: `https://mkp.taishinbank.com.tw/tscccms/promotion/offerList/A`
+    with official details under `https://mkpcard.taishinbank.com.tw/tscccms/promotion/detail/...`
+  - Taipei Fubon: `https://cardpromote.taipeifubon.com.tw/promotion/Type?category=C`
+    with official details under `https://cardpromote.taipeifubon.com.tw/promotion/Detail?sn=...`
+- Intentionally unsupported:
+  - E.SUN ordinary static discount list (`https://www.esunbank.com/zh-tw/personal/credit-card/discount/shops/all?...`) because it does not expose stable server-rendered offer detail links; results depend on client-side API calls, and this importer does not bypass access controls or page scripts.
+
+Operational behavior:
+
+- Each run creates draft-only `PromotionDraft` entries and an `ImportRun`; nothing is auto-published.
+- Admins must review source URL/content, origin scope, card/issuer scope, payment methods, benefit, threshold, dates, and notes before publish/reject.
+- Import output is explicit:
+  - `completed`: succeeded with no warnings
+  - `partial`: succeeded with warnings (diagnostics include affected detail URLs)
+  - `failed`: no successful candidates or adapter/list-layout failure; CLI exits non-zero
+- Reimporting unchanged versions updates the same pending draft. A new source version creates a new review draft in lineage; publishing the new version deactivates ancestor promotions atomically. Rejecting or failing a new version keeps the currently active promotion active.
+- Registration requirements, quota limits, and similar unverifiable conditions are shown as notes with the official source; eligibility is not treated as confirmed automatically.
+- General domestic or overseas card rewards are deferred to a later phase; this phase only covers merchant-specific offers.
+
 Reward rules support both percentage cashback and fixed cash discounts. Admins
 can manage shopping Outlets/Malls (physical venues) separately from Merchant
 branches. A promotion may originate from one or more Merchants or one or more

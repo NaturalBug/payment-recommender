@@ -144,9 +144,12 @@ model PromotionDraft {
 
   source            String
   sourceFingerprint String   @unique
+  sourceIdentity    String?
+  sourceVersion     String?
   sourceUrl         String
   sourceTitle       String
   sourceContent     String
+  extractionSuggestions String?
   fetchedAt         DateTime
 
   parsedCashbackRate          Decimal?
@@ -186,6 +189,9 @@ model PromotionDraft {
   rewardRule   RewardRule? @relation(fields: [rewardRuleId], references: [id], onDelete: Restrict)
   rewardRuleId Int?        @unique
   promotion    Promotion?
+  supersedesDraft   PromotionDraft?  @relation("PromotionDraftSupersession", fields: [supersedesDraftId], references: [id], onDelete: SetNull)
+  supersedesDraftId Int?
+  supersededByDrafts PromotionDraft[] @relation("PromotionDraftSupersession")
 
   originMerchants   PromotionDraftOriginMerchant[]
   originOutlets     PromotionDraftOriginOutlet[]
@@ -269,6 +275,7 @@ model Promotion {
   promotionNote       String?
   sourceUrl           String
   sourceTitle         String
+  active              Boolean        @default(true)
   createdAt           DateTime       @default(now())
 
   originMerchants   PromotionOriginMerchant[]

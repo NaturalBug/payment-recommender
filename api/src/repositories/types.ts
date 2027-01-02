@@ -57,11 +57,15 @@ export type RewardRuleRecord = {
   outletName?: string | null;
 };
 
-export type ImportSource = 'line-pay' | 'jko-pay' | 'ipass-money';
+export type BankRewardBankId = 'taishin' | 'esun' | 'fubon';
 
-export type ImportRunStatus = 'running' | 'completed' | 'failed';
+export type BankRewardImportSource = `bank-${BankRewardBankId}`;
 
-export type PromotionDraftStatus = 'pending_review' | 'published' | 'rejected';
+export type ImportSource = 'line-pay' | 'jko-pay' | 'ipass-money' | BankRewardImportSource;
+
+export type ImportRunStatus = 'running' | 'completed' | 'partial' | 'failed';
+
+export type PromotionDraftStatus = 'pending_review' | 'published' | 'rejected' | 'superseded';
 
 export type ImportRunRecord = {
   id: number;
@@ -87,6 +91,21 @@ export type ImportedPromotionDraft = {
   parsedAmountThreshold?: number | null;
   parsedValidityStart?: Date | null;
   parsedValidityEnd?: Date | null;
+};
+
+export type PromotionDraftSuggestions = {
+  merchantNames: string[];
+  issuerNames: string[];
+  cardNames: string[];
+  networkNames: string[];
+};
+
+export type BankRewardDraftInput = ImportedPromotionDraft & {
+  source: BankRewardImportSource;
+  sourceIdentity: string;
+  legacySourceIdentity?: string;
+  sourceVersion: string;
+  suggestions: PromotionDraftSuggestions;
 };
 
 export type PromotionDraftReviewInput = {
@@ -117,9 +136,12 @@ export type PromotionDraftRecord = {
   importRunId: number;
   source: ImportSource;
   sourceFingerprint: string;
+  sourceIdentity?: string | null;
+  sourceVersion?: string | null;
   sourceUrl: string;
   sourceTitle: string;
   sourceContent: string;
+  suggestions?: PromotionDraftSuggestions | null;
   fetchedAt: Date;
   parsedCashbackRate?: number | null;
   parsedBenefitType?: 'cashback' | 'fixed_discount' | null;
@@ -155,6 +177,8 @@ export type PromotionDraftRecord = {
   promotionNote?: string | null;
   outletId?: number | null;
   rewardRuleId?: number | null;
+  supersedesDraftId?: number | null;
+  supersededByDraftId?: number | null;
   reviewedAt?: Date | null;
   rejectionReason?: string | null;
 };

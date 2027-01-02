@@ -758,4 +758,161 @@ describe('getRecommendations', () => {
 
     expect(results.map((item) => item.promotionId)).not.toContain(promotion.id);
   });
+
+  test('returns only active eligible promotions as separate offers with their reviewer note and source URL', async () => {
+    const merchant = await prisma.merchant.findUniqueOrThrow({ where: { name: 'FamilyMart' } });
+    const visa = await prisma.paymentMethod.findUniqueOrThrow({ where: { name: 'VISA' } });
+    const amex = await prisma.paymentMethod.findUniqueOrThrow({ where: { name: 'AMEX Gold' } });
+    const jko = await prisma.paymentMethod.findUniqueOrThrow({ where: { name: 'JKO Pay' } });
+    const issuerA = await prisma.issuer.create({ data: { name: 'Promo Issuer A', normalizedName: 'promo issuer a' } });
+    const issuerB = await prisma.issuer.create({ data: { name: 'Promo Issuer B', normalizedName: 'promo issuer b' } });
+    const cardA = await prisma.card.create({
+      data: {
+        name: 'Promo Card A',
+        kind: 'credit',
+        issuerId: issuerA.id,
+        networks: { create: [{ networkId: visa.id }] }
+      }
+    });
+    const cardB = await prisma.card.create({
+      data: {
+        name: 'Promo Card B',
+        kind: 'credit',
+        issuerId: issuerB.id,
+        networks: { create: [{ networkId: amex.id }] }
+      }
+    });
+
+    const activeA = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: visa.id,
+      issuerIds: [issuerA.id],
+      cardIds: [cardA.id],
+      sourceUrl: 'https://official.example/familymart/active-a'
+    });
+    const activeB = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: visa.id,
+      issuerIds: [issuerA.id],
+      cardIds: [cardA.id],
+      sourceUrl: 'https://official.example/familymart/active-b'
+    });
+    const inactive = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: visa.id,
+      issuerIds: [issuerA.id],
+      cardIds: [cardA.id],
+      sourceUrl: 'https://official.example/familymart/inactive'
+    });
+    const wrongDate = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: visa.id,
+      issuerIds: [issuerA.id],
+      cardIds: [cardA.id],
+      sourceUrl: 'https://official.example/familymart/wrong-date'
+    });
+    const wrongAmount = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: visa.id,
+      issuerIds: [issuerA.id],
+      cardIds: [cardA.id],
+      sourceUrl: 'https://official.example/familymart/wrong-amount'
+    });
+    const wrongPaymentMethod = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: jko.id,
+      sourceUrl: 'https://official.example/familymart/wrong-payment-method'
+    });
+    const wrongCardScope = await createPromotion({
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodId: visa.id,
+      issuerIds: [issuerB.id],
+      cardIds: [cardB.id],
+      sourceUrl: 'https://official.example/familymart/wrong-card'
+    });
+
+    await prisma.promotion.update({
+      where: { id: activeA.id },
+      data: { promotionNote: 'Offer A note', fixedDiscountAmount: 30 }
+    });
+    await prisma.promotion.update({
+      where: { id: activeB.id },
+      data: { promotionNote: 'Offer B note', fixedDiscountAmount: 40 }
+    });
+    await prisma.promotion.update({
+      where: { id: inactive.id },
+      data: { active: false, promotionNote: 'Inactive note' }
+    });
+    await prisma.promotion.update({
+      where: { id: wrongDate.id },
+      data: {
+        promotionNote: 'Wrong date note',
+        validityStart: new Date('2027-01-01T00:00:00.000Z'),
+        validityEnd: new Date('2027-12-31T23:59:59.999Z')
+      }
+    });
+    await prisma.promotion.update({
+      where: { id: wrongAmount.id },
+      data: { promotionNote: 'Wrong amount note', amountThreshold: 900 }
+    });
+    await prisma.promotion.update({
+      where: { id: wrongPaymentMethod.id },
+      data: { promotionNote: 'Wrong payment method note' }
+    });
+    await prisma.promotion.update({
+      where: { id: wrongCardScope.id },
+      data: { promotionNote: 'Wrong card scope note' }
+    });
+
+    const results = await getRecommendations({
+      merchant_name: merchant.name,
+      amount: 500,
+      date: new Date('2026-10-01')
+    });
+    const promotionResults = results.filter((item) =>
+      [activeA.id, activeB.id, inactive.id, wrongDate.id, wrongAmount.id, wrongPaymentMethod.id, wrongCardScope.id]
+        .includes(item.promotionId ?? -1)
+    );
+
+    expect(promotionResults).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        promotionId: activeA.id,
+        estimatedSavings: 30,
+        promotionNote: 'Offer A note',
+        sourceUrl: 'https://official.example/familymart/active-a',
+        issuerName: issuerA.name,
+        cardId: cardA.id
+      }),
+      expect.objectContaining({
+        promotionId: activeB.id,
+        estimatedSavings: 40,
+        promotionNote: 'Offer B note',
+        sourceUrl: 'https://official.example/familymart/active-b',
+        issuerName: issuerA.name,
+        cardId: cardA.id
+      })
+    ]));
+    expect(promotionResults.map((item) => item.promotionId)).not.toContain(inactive.id);
+    expect(promotionResults.map((item) => item.promotionId)).not.toContain(wrongDate.id);
+    expect(promotionResults.map((item) => item.promotionId)).not.toContain(wrongAmount.id);
+    expect(promotionResults.map((item) => item.promotionId)).not.toContain(wrongPaymentMethod.id);
+    expect(promotionResults.map((item) => item.promotionId)).not.toContain(wrongCardScope.id);
+    expect(promotionResults.filter((item) => item.promotionId === activeA.id)).toHaveLength(1);
+    expect(promotionResults.filter((item) => item.promotionId === activeB.id)).toHaveLength(1);
+    expect(promotionResults.some((item) => item.estimatedSavings === 70)).toBe(false);
+  });
 });

@@ -26,6 +26,8 @@ const cashbackRateInput = document.getElementById('cashback-rate');
 const fixedDiscountAmountInput = document.getElementById('fixed-discount-amount');
 const promotionDraftStatusFilter = document.getElementById('promotion-draft-status');
 const importRunsContainer = document.getElementById('import-runs');
+const bankRewardImportBankSelect = document.getElementById('bank-reward-import-bank');
+const bankRewardImportTrigger = document.getElementById('bank-reward-import-trigger');
 const promotionDraftsContainer = document.getElementById('promotion-drafts');
 const cardDraftStatusFilter = document.getElementById('card-draft-status');
 const cardDraftsContainer = document.getElementById('card-drafts');
@@ -187,6 +189,14 @@ async function fetchRewardRules() {
 async function fetchImportRuns() {
   const json = await requestJson('/api/admin/import-runs');
   return json.data || [];
+}
+
+async function triggerBankRewardImport(bank) {
+  const json = await requestJson('/api/admin/bank-reward-imports', {
+    method: 'POST',
+    body: JSON.stringify({ bank })
+  });
+  return json.data;
 }
 
 async function fetchPromotionDrafts(status = promotionDraftStatusFilter.value) {
@@ -501,17 +511,41 @@ function renderBranches() {
   `;
 }
 
-function formatImportRunOutcome(run) {
+function extractFailedDetailUrl(text) {
+  if (!text) {
+    return null;
+  }
+
+  const match = String(text).match(/https:\/\/\S+/);
+  if (!match) {
+    return null;
+  }
+
+  return match[0].replace(/[),.]+$/, '');
+}
+
+function formatImportRunOutcomeMarkup(run) {
   if (run.status === 'completed') {
     const draftCount = Number(run.draftCount) || 0;
-    return `Imported ${draftCount} draft${draftCount === 1 ? '' : 's'}.`;
+    return `<p>Imported ${escapeHtml(draftCount)} draft${draftCount === 1 ? '' : 's'}.</p>`;
+  }
+
+  const diagnostics = formatOptionalValue(run.errorMessage, 'No diagnostics recorded.');
+  const detailUrl = safeHttpsUrl(extractFailedDetailUrl(run.errorMessage));
+  const detailLink = detailUrl
+    ? `<p class="promotion-import-run-outcome-link"><a href="${escapeHtml(detailUrl)}" target="_blank" rel="noopener noreferrer">Failed detail URL</a></p>`
+    : '';
+
+  if (run.status === 'partial') {
+    const draftCount = Number(run.draftCount) || 0;
+    return `<p>Partial import: ${escapeHtml(draftCount)} draft${draftCount === 1 ? '' : 's'} saved.</p><p>${escapeHtml(diagnostics)}</p>${detailLink}`;
   }
 
   if (run.status === 'failed') {
-    return run.errorMessage || 'Import failed without a recorded error message.';
+    return `<p>Import failed.</p><p>${escapeHtml(diagnostics)}</p>${detailLink}`;
   }
 
-  return 'Import is still running.';
+  return '<p>Import is still running.</p>';
 }
 
 function renderImportRuns() {
@@ -541,13 +575,21 @@ function renderImportRuns() {
               <td><span class="promotion-draft-status promotion-draft-status-${escapeHtml(run.status)}">${escapeHtml(run.status)}</span></td>
               <td>${escapeHtml(formatOptionalValue(run.draftCount, '0'))}</td>
               <td>${escapeHtml(run.completedAt ? new Date(run.completedAt).toLocaleString() : '—')}</td>
-              <td class="promotion-import-run-outcome">${escapeHtml(formatImportRunOutcome(run))}</td>
+              <td class="promotion-import-run-outcome">${formatImportRunOutcomeMarkup(run)}</td>
             </tr>
           `).join('')}
         </tbody>
       </table>
     </div>
   `;
+}
+
+function formatSuggestionList(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return '<span class="muted">none</span>';
+  }
+
+  return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
 }
 
 function getReviewedDraftValue(draft, reviewedField, reviewedValue, parsedValue) {
@@ -704,10 +746,16 @@ function renderPromotionDrafts() {
       : draft.status === 'rejected'
         ? `<p class="promotion-draft-readonly-note">Rejected reason: ${escapeHtml(formatOptionalValue(draft.rejectionReason, 'Not provided'))}</p>
           <button type="button" class="secondary-button" data-action="reopen">Reopen for review</button>`
+        : draft.status === 'superseded'
+          ? '<p class="promotion-draft-readonly-note">Superseded by a newer imported version. This draft is read-only for review history.</p>'
         : '';
+    const sourceIdentity = formatOptionalValue(draft.sourceIdentity, '—');
+    const sourceVersion = formatOptionalValue(draft.sourceVersion, '—');
+    const supersedesDraftId = draft.supersedesDraftId ?? null;
+    const supersededByDraftId = draft.supersededByDraftId ?? null;
 
     return `
-      <article class="promotion-draft-card" data-draft-id="${draft.id}">
+      <article class="promotion-draft-card" id="draft-${escapeHtml(draft.id)}" data-draft-id="${escapeHtml(draft.id)}">
         <div class="promotion-draft-header">
           <div>
             <p class="eyebrow">Imported promotion</p>
@@ -718,14 +766,26 @@ function renderPromotionDrafts() {
         <dl class="promotion-draft-meta">
           <div><dt>Source</dt><dd>${escapeHtml(draft.source)}</dd></div>
           <div><dt>Fetched</dt><dd>${escapeHtml(new Date(draft.fetchedAt).toLocaleString())}</dd></div>
+          <div><dt>Source identity</dt><dd>${escapeHtml(sourceIdentity)}</dd></div>
+          <div><dt>Source version</dt><dd>${escapeHtml(sourceVersion)}</dd></div>
+          <div><dt>Supersedes draft</dt><dd>${supersedesDraftId ? `<a href="#draft-${escapeHtml(supersedesDraftId)}" data-lineage-draft-id="${escapeHtml(supersedesDraftId)}">#${escapeHtml(supersedesDraftId)}</a>` : '—'}</dd></div>
+          <div><dt>Superseded by draft</dt><dd>${supersededByDraftId ? `<a href="#draft-${escapeHtml(supersededByDraftId)}" data-lineage-draft-id="${escapeHtml(supersededByDraftId)}">#${escapeHtml(supersededByDraftId)}</a>` : '—'}</dd></div>
           <div class="promotion-draft-meta-wide"><dt>Source URL</dt><dd>${sourceUrlMarkup}</dd></div>
         </dl>
+        <div class="promotion-draft-suggestions">
+          <h4>Unconfirmed extraction suggestions</h4>
+          <p class="muted">These are suggestions from source text only. Confirm issuer/card/network/merchant selections manually before publishing.</p>
+          <div><strong>Merchants:</strong>${formatSuggestionList(draft.suggestions?.merchantNames)}</div>
+          <div><strong>Issuers:</strong>${formatSuggestionList(draft.suggestions?.issuerNames)}</div>
+          <div><strong>Cards:</strong>${formatSuggestionList(draft.suggestions?.cardNames)}</div>
+          <div><strong>Networks:</strong>${formatSuggestionList(draft.suggestions?.networkNames)}</div>
+        </div>
         <div class="promotion-draft-source-block">
           <h4>Captured source text</h4>
           <pre class="promotion-draft-source-content">${escapeHtml(draft.sourceContent)}</pre>
         </div>
         ${sourceUpdatedNotice}
-        <form class="promotion-draft-form" data-draft-id="${draft.id}" data-draft-status="${escapeHtml(draft.status)}">
+        <form class="promotion-draft-form" data-draft-id="${escapeHtml(draft.id)}" data-draft-status="${escapeHtml(draft.status)}">
           <div class="promotion-draft-grid">
             ${renderPromotionScopeOptions({ draft, disabled: readOnly })}
             <label>
@@ -778,6 +838,31 @@ function renderPromotionDrafts() {
     `;
   }).join('');
   promotionDraftsContainer.querySelectorAll('.promotion-draft-form').forEach(updatePromotionScopeControls);
+}
+
+async function navigateToPromotionDraft(draftId) {
+  const currentStatus = promotionDraftStatusFilter.value;
+  const draftsByStatus = { [currentStatus]: promotionDrafts };
+  let targetStatus = window.adminLineageState.findPromotionDraftStatus(draftId, draftsByStatus);
+
+  if (!targetStatus) {
+    for (const status of ['pending_review', 'published', 'rejected', 'superseded']) {
+      if (!draftsByStatus[status]) {
+        draftsByStatus[status] = await fetchPromotionDrafts(status);
+      }
+    }
+    targetStatus = window.adminLineageState.findPromotionDraftStatus(draftId, draftsByStatus);
+  }
+
+  if (!targetStatus) {
+    throw new Error(`Promotion draft #${draftId} was not found.`);
+  }
+
+  promotionDraftStatusFilter.value = targetStatus;
+  promotionDrafts = draftsByStatus[targetStatus];
+  renderPromotionDrafts();
+  const target = document.getElementById(`draft-${draftId}`);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function updatePromotionScopeControls(form) {
@@ -1666,7 +1751,34 @@ promotionDraftStatusFilter.addEventListener('change', async () => {
   }
 });
 
+bankRewardImportTrigger.addEventListener('click', async () => {
+  const bank = bankRewardImportBankSelect.value;
+  bankRewardImportTrigger.disabled = true;
+  setCatalogStatus(`Running ${bank} reward import...`);
+
+  try {
+    const run = await triggerBankRewardImport(bank);
+    await refreshCatalog();
+    setCatalogStatus(`Started ${bank} import run #${run.id} (${run.status}).`);
+  } catch (error) {
+    setCatalogStatus(error.message, true);
+  } finally {
+    bankRewardImportTrigger.disabled = false;
+  }
+});
+
 promotionDraftsContainer.addEventListener('click', async (event) => {
+  const lineageLink = event.target.closest('a[data-lineage-draft-id]');
+  if (lineageLink) {
+    event.preventDefault();
+    try {
+      await navigateToPromotionDraft(lineageLink.dataset.lineageDraftId);
+    } catch (error) {
+      setCatalogStatus(error.message, true);
+    }
+    return;
+  }
+
   const button = event.target.closest('button[data-action]');
   if (!button) {
     return;

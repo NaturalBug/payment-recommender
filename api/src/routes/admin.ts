@@ -60,6 +60,7 @@ import {
   rejectPromotionDraft,
   updatePromotionDraft
 } from '../repositories/promotionImportRepository';
+import { getBankRewardSourceAdapter } from '../importers/bankRewards';
 import { listPromotions } from '../repositories/promotionRepository';
 import {
   MerchantAlreadyExistsError,
@@ -67,6 +68,7 @@ import {
   RepositoryNotFoundError,
   RepositoryValidationError
 } from '../repositories/errors';
+import { runBankRewardImport } from '../services/bankRewardImportService';
 import type {
   ImportRunRecord,
   PromotionRecord,
@@ -77,7 +79,8 @@ import type {
 } from '../repositories/types';
 
 const router = Router();
-const promotionDraftStatuses: PromotionDraftStatus[] = ['pending_review', 'published', 'rejected'];
+const promotionDraftStatuses: PromotionDraftStatus[] = ['pending_review', 'published', 'rejected', 'superseded'];
+const bankRewardImportBanks = ['taishin', 'esun', 'fubon'] as const;
 const promotionDraftReviewFields = [
   'originType',
   'originMerchantIds',
@@ -1145,6 +1148,31 @@ router.get('/import-runs', async (_req, res) => {
     return res.status(500).json({
       success: false,
       message: error instanceof Error ? error.message : 'unable to list import runs'
+    });
+  }
+});
+
+router.post('/bank-reward-imports', async (req, res) => {
+  const bank = req.body?.bank;
+  if (typeof bank !== 'string' || !bankRewardImportBanks.includes(bank as (typeof bankRewardImportBanks)[number])) {
+    return res.status(400).json({
+      success: false,
+      message: 'bank must be one of taishin, esun, fubon'
+    });
+  }
+
+  try {
+    const adapter = getBankRewardSourceAdapter(bank);
+    const run = await runBankRewardImport(adapter);
+    return res.json({ success: true, data: serializeImportRun(run) });
+  } catch (error) {
+    if (error instanceof RepositoryValidationError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'unable to run bank reward import'
     });
   }
 });
