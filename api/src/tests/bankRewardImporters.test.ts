@@ -45,6 +45,151 @@ describe('bank merchant reward importers', () => {
   const fubonList = loadFixture('fubon-list.html');
   const fubonOffer = loadFixture('fubon-offer.html');
 
+  test('separates Taishin accordion offers by registration identifier and retains their own dates', async () => {
+    const first = `
+      <div class="card"><div class="card-header" id="heading1">
+        <button data-bs-target="#collapse1">第一項優惠</button></div>
+        <div id="collapse1" class="collapse"><div class="card-body">
+          <div>活動期間：2026/12/1-2027/01/11<br>滿15萬元贈刷卡金</div>
+          <button value="/tscccms/register/selectOther/CC12480">活動登錄</button>
+        </div></div></div>`;
+    const second = `
+      <div class="card"><div class="card-header" id="heading2">
+        <button data-bs-target="#collapse2">第二項優惠</button></div>
+        <div id="collapse2" class="collapse"><div class="card-body">
+          <div>活動期間：2026/10/1-2026/12/31<br>滿6萬元贈行李箱</div>
+          <button value="/tscccms/register/selectOther/CC12472">活動登錄</button>
+        </div></div></div>`;
+    const importer = (cards: string) => createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: `<h1 class="content-title">昇恆昌活動</h1>
+        <div class="offer-row"><div class="content-body">活動期間 2026-09-22~2027-01-11</div></div>
+        <div class="offer-row"><div class="content-body"><div id="offer-accordion" class="offer-accordion">
+          ${cards}</div></div></div>`
+    }));
+
+    const result = await importer(first + second).import();
+    expect(result.candidates).toHaveLength(2);
+    const [a, b] = result.candidates;
+    expect(a.sourceContent).toContain('滿15萬元贈刷卡金');
+    expect(a.sourceContent).not.toContain('滿6萬元贈行李箱');
+    expect(a.parsedValidityStart?.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(a.parsedValidityEnd?.toISOString()).toBe('2027-01-11T23:59:59.999Z');
+    expect(b.sourceContent).toContain('滿6萬元贈行李箱');
+    expect(b.sourceContent).not.toContain('滿15萬元贈刷卡金');
+    expect(b.parsedValidityStart?.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(b.parsedValidityEnd?.toISOString()).toBe('2026-12-31T23:59:59.999Z');
+    expect(a.sourceIdentity).not.toBe(b.sourceIdentity);
+
+    const reordered = await importer(second + first.replace('第一項優惠', '更新優惠名稱')).import();
+    expect(reordered.candidates[0].sourceIdentity).toBe(b.sourceIdentity);
+    expect(reordered.candidates[1].sourceIdentity).toBe(a.sourceIdentity);
+    expect(reordered.candidates[1].sourceVersion).not.toBe(a.sourceVersion);
+  });
+
+  test('uses the section activity period instead of registration dates, including abbreviated end dates', async () => {
+    const adapter = createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: `<h1 class="content-title">活動</h1>
+        <div class="offer-row"><div>2026-09-22~2027-01-11</div></div>
+        <div id="offer-accordion"><div class="card">
+          <div class="card-header"><button data-bs-target="#collapse1">優惠一</button></div>
+          <div class="card-body"><div>登錄期間：2026/9/20-2026/9/30<br>
+            活動期間：2026/10/1-12/31</div>
+            <button value="/tscccms/register/selectOther/CC12472">活動登錄</button>
+          </div></div></div>`
+    }));
+
+    const [offer] = (await adapter.import()).candidates;
+    expect(offer.parsedValidityStart?.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(offer.parsedValidityEnd?.toISOString()).toBe('2026-12-31T23:59:59.999Z');
+  });
+
+  test('warns and omits accordion sections without a unique registration identifier', async () => {
+    const adapter = createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: `<h1 class="content-title">活動</h1>
+        <div id="offer-accordion">
+          <div class="card"><button data-bs-target="#collapse1">可辨識</button>
+            <div class="card-body">有效優惠<button value="/tscccms/register/selectOther/CC123">登錄</button></div></div>
+          <div class="card"><button data-bs-target="#collapse2">無登錄代碼</button>
+            <div class="card-body">不應混入有效優惠</div></div>
+        </div>`
+    }));
+
+    const result = await adapter.import();
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].sourceContent).not.toContain('不應混入有效優惠');
+    expect(result.warnings.join('\n')).toContain('無登錄代碼');
+    expect(result.warnings.join('\n')).toContain(taishinDetailUrl);
+  });
+
+  test('does not merge separate accordion sections that share a registration identifier', async () => {
+    const adapter = createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: `<h1 class="content-title">活動</h1><div id="offer-accordion">
+        <div class="card"><button data-bs-target="#a">優惠甲</button><div class="card-body">
+          甲<button value="/tscccms/register/selectOther/CC100">登錄</button></div></div>
+        <div class="card"><button data-bs-target="#b">優惠乙</button><div class="card-body">
+          乙<button value="/tscccms/register/selectOther/CC100">登錄</button></div></div>
+        <div class="card"><button data-bs-target="#c">優惠丙</button><div class="card-body">
+          丙<button value="/tscccms/register/selectOther/CC200">登錄</button></div></div>
+        </div>`
+    }));
+
+    const result = await adapter.import();
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].sourceTitle).toContain('優惠丙');
+    expect(result.warnings.join('\n')).toContain('優惠甲');
+    expect(result.warnings.join('\n')).toContain('優惠乙');
+  });
+
+  test('tracks changes in page-level terms without mixing them into an offer section', async () => {
+    const importer = (sharedTerms: string) => createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: `<h1 class="content-title">活動</h1>
+        <div class="offer-row"><div id="offer-accordion">
+          <div class="card"><button data-bs-target="#collapse1">優惠一</button>
+            <div class="card-body">優惠一內容<button value="/tscccms/register/selectOther/CC123">登錄</button></div></div>
+        </div></div>
+        <div class="offer-row"><div>贈品說明：${sharedTerms}</div></div>`
+    }));
+
+    const original = (await importer('共同條件一').import()).candidates[0];
+    const updatedResult = await importer('共同條件二').import();
+    const updated = updatedResult.candidates[0];
+    expect(updated.sourceIdentity).toBe(original.sourceIdentity);
+    expect(updated.sourceVersion).not.toBe(original.sourceVersion);
+    expect(updated.sourceContent).not.toContain('共同條件二');
+    expect(updatedResult.warnings.join('\n')).toContain('shared');
+  });
+
+  test('does not infer a single validity period when an unstructured detail contains conflicting activity periods', async () => {
+    const adapter = createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: taishinOffer
+    }));
+
+    const result = await adapter.import();
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].parsedValidityStart).toBeNull();
+    expect(result.candidates[0].parsedValidityEnd).toBeNull();
+    expect(result.warnings.join('\n')).toContain(taishinDetailUrl);
+  });
+
+  test('treats abbreviated ranges as conflicting periods on an unstructured page', async () => {
+    const adapter = createTaishinRewardImporter(pageMap({
+      [taishinListUrl]: '<a class="card-holder" href="/tscccms/promotion/detail/WM_20260903141803056">offer</a>',
+      [taishinDetailUrl]: `<h1 class="content-title">活動</h1>
+        <div class="offer-row"><div>2026-09-22~2027-01-11</div></div>
+        <div class="offer-row"><div>活動期間：2026/10/1-12/31 優惠內容</div></div>`
+    }));
+
+    const result = await adapter.import();
+    expect(result.candidates[0].parsedValidityStart).toBeNull();
+    expect(result.warnings.join('\n')).toContain('multiple date ranges');
+  });
+
   const supportedCases: SupportedCase[] = [
     {
       bank: 'taishin',
@@ -79,10 +224,14 @@ describe('bank merchant reward importers', () => {
 
   test.each(supportedCases)(
     'extracts conservative candidates for $bank fixtures',
-    async ({ adapter, pages, expectedUrls, merchant, issuer, card, network }) => {
+    async ({ bank, adapter, pages, expectedUrls, merchant, issuer, card, network }) => {
       const result = await adapter(pageMap(pages)).import();
 
-      expect(result.warnings).toEqual([]);
+      if (bank === 'taishin') {
+        expect(result.warnings).toHaveLength(2);
+      } else {
+        expect(result.warnings).toEqual([]);
+      }
       expect(result.candidates).toHaveLength(2);
       expect(result.candidates.map((candidate) => candidate.sourceUrl)).toEqual(expectedUrls);
       expect(new Set(result.candidates.map((candidate) => candidate.sourceUrl)).size).toBe(2);
@@ -124,8 +273,13 @@ describe('bank merchant reward importers', () => {
         parsedFixedDiscountAmount: null,
         parsedAmountThreshold: null
       });
-      expect(target?.parsedValidityStart).toBeInstanceOf(Date);
-      expect(target?.parsedValidityEnd).toBeInstanceOf(Date);
+      if (bank === 'taishin') {
+        expect(target?.parsedValidityStart).toBeNull();
+        expect(target?.parsedValidityEnd).toBeNull();
+      } else {
+        expect(target?.parsedValidityStart).toBeInstanceOf(Date);
+        expect(target?.parsedValidityEnd).toBeInstanceOf(Date);
+      }
       expect(target?.fetchedAt).toBeInstanceOf(Date);
     }
   );

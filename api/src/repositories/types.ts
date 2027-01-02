@@ -103,6 +103,7 @@ export type PromotionDraftSuggestions = {
 export type BankRewardDraftInput = ImportedPromotionDraft & {
   source: BankRewardImportSource;
   sourceIdentity: string;
+  legacySourceIdentity?: string;
   sourceVersion: string;
   suggestions: PromotionDraftSuggestions;
 };

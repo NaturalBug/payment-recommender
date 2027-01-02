@@ -126,6 +126,90 @@ describe('promotion import repository', () => {
     return { run, input, draft };
   }
 
+  test('replaces a published combined draft when its independent offers are published', async () => {
+    const merchant = await createMerchant('Split Merchant');
+    const visa = await createPaymentMethod({ name: 'Split VISA', type: 'credit_card' });
+    const issuer = await prisma.issuer.create({
+      data: { name: 'Split Issuer', normalizedName: 'split issuer' }
+    });
+    const card = await prisma.card.create({
+      data: { name: 'Split Card', kind: 'credit', issuerId: issuer.id, networks: { create: [{ networkId: visa.id }] } }
+    });
+    const review = (id: number) => updatePromotionDraft(id, {
+      originType: 'merchant',
+      originMerchantIds: [merchant.id],
+      eligibilityType: 'merchant_wide',
+      paymentMethodIds: [visa.id],
+      issuerIds: [issuer.id],
+      cardIds: [card.id],
+      cashbackRate: 0.03,
+      amountThreshold: 100,
+      validityStart: new Date('2026-10-01T00:00:00.000Z'),
+      validityEnd: new Date('2026-12-31T23:59:59.000Z')
+    });
+    const { draft: combined, input } = await createBankDraftFixture();
+    await review(combined.id);
+    await publishPromotionDraft(combined.id);
+
+    const firstInput = {
+      ...input,
+      sourceIdentity: `${input.sourceIdentity}#registration=CC1`,
+      sourceFingerprint: 'split-first',
+      legacySourceIdentity: input.sourceIdentity
+    };
+    const secondInput = {
+      ...input,
+      sourceIdentity: `${input.sourceIdentity}#registration=CC2`,
+      sourceFingerprint: 'split-second',
+      legacySourceIdentity: input.sourceIdentity
+    };
+    const first = await upsertBankRewardDraft(firstInput);
+    const second = await upsertBankRewardDraft(secondInput);
+    expect(first.supersedesDraftId).toBe(combined.id);
+    expect(second.supersedesDraftId).toBe(combined.id);
+    await review(first.id);
+    await publishPromotionDraft(first.id);
+    await review(second.id);
+    await publishPromotionDraft(second.id);
+
+    const promotions = await prisma.promotion.findMany({
+      orderBy: { id: 'asc' }, select: { active: true }
+    });
+    expect(promotions.map((promotion) => promotion.active)).toEqual([false, true, true]);
+  });
+
+  test('does not recreate a combined draft when a split source loses its section layout', async () => {
+    const url = 'https://official.example/bank/split';
+    const identity = `bank-taishin:${url}`;
+    const { input } = await createBankDraftFixture({
+      sourceUrl: url,
+      sourceIdentity: `${identity}#registration=CC1`,
+      sourceFingerprint: 'split-layout-1'
+    });
+
+    await expect(upsertBankRewardDraft({
+      ...input,
+      sourceIdentity: identity,
+      sourceFingerprint: 'combined-layout'
+    })).rejects.toThrow('independent offers already exist');
+    expect(await prisma.promotionDraft.count()).toBe(1);
+  });
+
+  test('prevents a reopened combined draft from being published after splitting', async () => {
+    const { draft, input } = await createBankDraftFixture();
+    await rejectPromotionDraft(draft.id, 'Needs review');
+    const splitInput = {
+      ...input,
+      sourceIdentity: `${input.sourceIdentity}#registration=CC1`,
+      sourceFingerprint: 'split-stale-parent',
+      legacySourceIdentity: input.sourceIdentity
+    };
+    await upsertBankRewardDraft(splitInput);
+    await reopenPromotionDraft(draft.id);
+
+    await expect(publishPromotionDraft(draft.id)).rejects.toThrow('promotion draft is stale');
+  });
+
   async function withConcurrentDraftFinalization<T>(
     _draftId: number,
     finalizeDraft: () => Promise<unknown>,

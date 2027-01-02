@@ -47,6 +47,41 @@ describe('bank reward import service', () => {
     await prisma.$disconnect();
   });
 
+  test('reimports independent Taishin offers without duplicates and supersedes a prior combined draft', async () => {
+    const listUrl = 'https://mkp.taishinbank.com.tw/tscccms/promotion/offerList/A';
+    const detailUrl = 'https://mkpcard.taishinbank.com.tw/tscccms/promotion/detail/WM_1';
+    const importer = (detail: string) => createTaishinRewardImporter(async (url) => {
+      if (url === listUrl) {
+        return '<a class="card-holder" href="/tscccms/promotion/detail/WM_1">offer</a>';
+      }
+      if (url === detailUrl) {
+        return detail;
+      }
+      throw new Error('unexpected URL');
+    });
+    const title = '<h1 class="content-title">活動</h1>';
+    await runBankRewardImport(importer(`${title}<div class="offer-row"><div>優惠內容</div></div>`));
+    const [combined] = await listPromotionDrafts();
+    const card = (id: string, label: string) => `<div class="card">
+      <button data-bs-target="#collapse${id}">${label}</button>
+      <div class="card-body">${label}內容
+        <button value="/tscccms/register/selectOther/CC${id}">登錄</button>
+      </div></div>`;
+    const a = card('1', '第一項');
+    const b = card('2', '第二項');
+    const splitPage = (cards: string) => `${title}<div class="offer-row">
+      <div id="offer-accordion">${cards}</div></div>`;
+
+    const run = await runBankRewardImport(importer(splitPage(a + b)));
+    await runBankRewardImport(importer(splitPage(b + a)));
+    const drafts = await listPromotionDrafts();
+    const children = drafts.filter((draft) => draft.supersedesDraftId === combined.id);
+    expect(run.status).toBe('partial');
+    expect(drafts).toHaveLength(3);
+    expect(children).toHaveLength(2);
+    expect(drafts.find((draft) => draft.id === combined.id)?.status).toBe('superseded');
+  });
+
   test('marks run completed when adapter returns candidates without warnings', async () => {
     const adapter: BankRewardSourceAdapter = {
       bank: 'taishin',

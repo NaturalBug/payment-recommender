@@ -179,6 +179,26 @@ function createReversionFingerprint(input: BankRewardDraftInput, latestVersionId
   return `${input.sourceFingerprint}:reversion:${latestVersionId}`;
 }
 
+async function ensureNotRecombiningTaishinOffers(
+  client: Prisma.TransactionClient | typeof prisma,
+  input: BankRewardDraftInput
+): Promise<void> {
+  if (input.source !== 'bank-taishin' || input.sourceIdentity !== `${input.source}:${input.sourceUrl}`) {
+    return;
+  }
+  const splitOffer = await client.promotionDraft.findFirst({
+    where: {
+      source: input.source,
+      sourceUrl: input.sourceUrl,
+      sourceIdentity: { startsWith: `${input.sourceIdentity}#registration=` }
+    },
+    select: { id: true }
+  });
+  if (splitOffer) {
+    throw new RepositoryConflictError('independent offers already exist for this detail page; manual review required');
+  }
+}
+
 function toSuggestions(value: string | null): PromotionDraftSuggestions | null {
   if (!value) {
     return null;
@@ -371,7 +391,6 @@ async function ensureBankDraftIsLineageTip(
   const successor = await transaction.promotionDraft.findFirst({
     where: {
       source: draft.source,
-      sourceIdentity: draft.sourceIdentity,
       supersedesDraftId: draft.id
     },
     select: { id: true }
@@ -871,6 +890,7 @@ export async function upsertPendingDraft(input: ImportedPromotionDraft): Promise
 }
 
 export async function upsertBankRewardDraft(input: BankRewardDraftInput): Promise<PromotionDraftRecord> {
+  await ensureNotRecombiningTaishinOffers(prisma, input);
   const existingDraft = await prisma.promotionDraft.findUnique({
     where: { sourceFingerprint: input.sourceFingerprint },
     select: promotionDraftSelect
@@ -926,11 +946,18 @@ export async function upsertBankRewardDraft(input: BankRewardDraftInput): Promis
 
   try {
     return await prisma.$transaction(async (transaction) => {
+      await ensureNotRecombiningTaishinOffers(transaction, input);
       const existingInTransaction = await transaction.promotionDraft.findUnique({
         where: { sourceFingerprint: input.sourceFingerprint },
         select: promotionDraftSelect
       });
       const latestVersion = await findLatestBankRewardVersion(transaction, input);
+      const legacyVersion = !latestVersion && input.legacySourceIdentity
+        ? await findLatestBankRewardVersion(transaction, {
+          source: input.source,
+          sourceIdentity: input.legacySourceIdentity
+        })
+        : null;
       if (
         existingInTransaction &&
         latestVersion &&
@@ -961,14 +988,15 @@ export async function upsertBankRewardDraft(input: BankRewardDraftInput): Promis
             ...input,
             sourceFingerprint
           }),
-          supersedesDraftId: latestVersion?.id ?? null
+          supersedesDraftId: latestVersion?.id ?? legacyVersion?.id ?? null
         },
         select: promotionDraftSelect
       });
 
-      if (latestVersion?.status === 'pending_review') {
+      const predecessor = latestVersion ?? legacyVersion;
+      if (predecessor?.status === 'pending_review') {
         await transaction.promotionDraft.update({
-          where: { id: latestVersion.id },
+          where: { id: predecessor.id },
           data: { status: 'superseded' }
         });
       }

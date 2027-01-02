@@ -11,6 +11,7 @@ export type BankRewardCandidate = {
   source: BankRewardImportSource;
   sourceFingerprint: string;
   sourceIdentity: string;
+  legacySourceIdentity?: string;
   sourceVersion: string;
   sourceUrl: string;
   sourceTitle: string;

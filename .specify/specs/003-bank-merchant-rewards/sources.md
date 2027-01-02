@@ -23,6 +23,18 @@ Request timeout: 30s
   - Date: `活動期間` blocks (e.g. `2026/12/1-2027/01/11`, `2026/10/1-12/31`)
   - Terms/benefit: `優惠內容` block with merchant-specific benefits (`刷卡金`, `Moomin行李箱`)
 - **Multiple offers on one detail page**: Yes (same detail page contains multiple merchant campaign segments by period)
+- **Accordion handling**: The sample's `#offer-accordion` contains separate `.card` sections.
+  Three sections contain distinct `/tscccms/register/selectOther/CC...` registration codes;
+  their codes, scoped to the detail URL, identify individual draft lineages. The accordion's
+  `heading1` / `collapse1` identifiers are positional and are not used as identities.
+  Sections without a unique registration code are skipped with a diagnostic rather than
+  guessed. Registration codes can change or disappear; existing published split offers are
+  not automatically retired when that happens and must be checked manually.
+  Section dates are taken from the section's `活動期間`; ambiguous dates remain unset.
+  Page-level terms are tracked for version changes but must be checked on the official page,
+  since they can describe several offers. The first published split offer replaces any
+  previously published combined-page promotion; the remaining offers require separate review.
+  An unstructured page with conflicting date ranges retains a review draft with dates unset.
 
 ## E.SUN Bank (玉山銀行)
 
